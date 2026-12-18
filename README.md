@@ -52,3 +52,4 @@ Em SSH selecione o texto e pressione Ctrl+Shift+C. Use Ctrl+V ou Ctrl+Shift+V pa
 - Ferramentas permite ativar o bloqueio de toda a sessão do Windows após dez minutos sem atividade enquanto o aplicativo estiver aberto. A opção vem desativada.
 - Sessões permite exportar e importar arquivos .ytx entre computadores Windows. Use uma senha de transferência com ao menos 12 caracteres. O arquivo não inclui senhas salvas, arquivos de chave ou aplicativos externos. Confira os campos livres, gateways e túneis. Reconfigure chaves e compartilhamento RDP depois de importar. Use um nome de arquivo novo para exportar.
 - Em Ferramentas, configure proprietário/repositório somente para um projeto público oficial no GitHub. O aplicativo consulta a última versão publicada ao iniciar e pede confirmação para abrir a página. Deixe em branco para desativar. Não são enviados perfis ou tokens e não há execução automática de downloads.
+"# Yumoba-GitHub" 
