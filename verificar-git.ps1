@@ -4,7 +4,7 @@ try {
     $arquivos = @(git ls-files --cached)
     if ($LASTEXITCODE -or !$arquivos.Count) { throw 'Índice Git indisponível ou vazio.' }
     $permitidos = @('.gitignore','Yumoba-v5.cs','Yumoba-v6.cs','Yumoba-v6.exe','Yumoba.ico','README.md','SECURITY.md','RdpClipboardQA.cs','RdpQA.cs','SftpQA.cs','build.ps1','build-v6.ps1','verificar-git.ps1','DEPENDENCIAS.md','REVISAO.md','ARQUITETURA.md','.github/workflows/native.yml','portable/core.py','portable/monitor.py','portable/sftp_browser.py','portable/test_sftp.py','portable/test_monitor.py','portable/terminal.py','portable/yumoba.py','portable/package.py','portable/test_portable.py','portable/requirements.txt','portable/README.md','VERSION','RELEASE.md','preparar-release.ps1')
-    $assetsPermitidos = @('OpenSans-Regular.ttf','OpenSans-Bold.ttf','OpenSans-OFL.txt','JetBrainsMono.ttf','JetBrainsMono-OFL.txt','Tux-attribution.txt','Yumoba.ico')
+    $assetsPermitidos = @('OpenSans-Regular.ttf','OpenSans-Bold.ttf','OpenSans-OFL.txt','JetBrainsMono.ttf','JetBrainsMono-OFL.txt','Tux-attribution.txt','Yumoba.ico','Yumoba-logo.png')
     $assets = @(Get-ChildItem -LiteralPath 'Assets' -File | ForEach-Object { $_.Name })
     if ($assets | Where-Object { $_ -notlike 'Icon-*.png' -and $_ -notin $assetsPermitidos }) { throw 'Arquivo de recurso não previsto.' }
     $permitidos += @($assets | ForEach-Object { 'Assets/' + $_ })
