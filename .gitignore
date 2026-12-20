@@ -5,12 +5,16 @@
 !/.gitignore
 !/Yumoba-v5.cs
 !/Yumoba.ico
+!/RdpClipboardQA.cs
+!/RdpQA.cs
+!/SftpQA.cs
 !/README.md
 !/SECURITY.md
 !/build.ps1
 !/verificar-git.ps1
 !/DEPENDENCIAS.md
 !/REVISAO.md
+!/ARQUITETURA.md
 !/.github/workflows/native.yml
 !/portable/core.py
 !/portable/terminal.py
@@ -22,3 +26,8 @@
 !/VERSION
 !/RELEASE.md
 !/preparar-release.ps1
+
+!/portable/monitor.py
+!/portable/sftp_browser.py
+!/portable/test_sftp.py
+!/portable/test_monitor.py

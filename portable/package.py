@@ -3,18 +3,18 @@ import io
 import os
 from pathlib import Path
 import plistlib
+import re
 import subprocess
 import sys
 import tarfile
 import zipfile
 
-from core import VERSION
-
 BASE = Path(__file__).resolve().parent
+VERSION = re.search(r'^VERSION = "([0-9.]+)"$', (BASE/"core.py").read_text(encoding="utf-8"), re.M).group(1)
 OUT = BASE / "dist"
 OUT.mkdir(exist_ok=True)
 FILES = {name: (BASE/name).read_bytes() for name in
-         ("core.py", "terminal.py", "yumoba.py", "requirements.txt", "README.md")}
+         ("core.py", "monitor.py", "sftp_browser.py", "terminal.py", "yumoba.py", "requirements.txt", "README.md")}
 DESKTOP = b"""[Desktop Entry]
 Name=Yumoba
 Type=Application
@@ -79,33 +79,32 @@ Description: Gerenciador de conexoes SSH, RDP e tuneis
 
 
 def mac():
-    launcher = b'''#!/bin/sh
+    launcher = r"""#!/bin/sh
 set -eu
-PY="$HOME/Library/Application Support/Yumoba/runtime/bin/python3"
-if [ ! -x "$PY" ]; then
-  /usr/bin/osascript -e 'display alert "Yumoba" message "Execute Preparar.command antes da primeira abertura."'
+umask 077
+export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+RES="$(dirname "$0")/../Resources"
+DIR="$HOME/Library/Application Support/Yumoba/runtime-@VERSION@"
+PY="$DIR/bin/python3"
+fail() {
+  /usr/bin/osascript -e 'display alert "Yumoba" message "Confira o Python 3.11+ com Tk, a rede e as dependências. Consulte o manual de instalação."'
   exit 1
+}
+if ! [ -x "$PY" ] || ! "$PY" -I -c 'import tkinter, pyte, cryptography'; then
+  /usr/bin/osascript -e 'display dialog "Preparar o Yumoba? A instalação cria um ambiente Python na sua conta e baixa pyte, cryptography e dependências via pip." buttons {"Cancelar","Instalar"} default button "Instalar" cancel button "Cancelar"' || exit 0
+  python3 -I -c 'import sys,tkinter; sys.exit(sys.version_info < (3,11))' || fail
+  python3 -I -m venv "$DIR" || fail
+  "$PY" -I -m pip --isolated install --only-binary=:all: -r "$RES/requirements.txt" || fail
+  "$PY" -I -c 'import tkinter,pyte,cryptography' || fail
 fi
-exec "$PY" -Es "$(dirname "$0")/../Resources/yumoba.py"
-'''
-    setup = b'''#!/bin/sh
-set -eu
-cd "$(dirname "$0")"
-PY="$HOME/Library/Application Support/Yumoba/runtime"
-python3 -c 'import sys,tkinter; assert sys.version_info >= (3,11)'
-python3 -m venv "$PY"
-"$PY/bin/python3" -m pip install -r Yumoba.app/Contents/Resources/requirements.txt
-"$PY/bin/python3" -c 'import pyte,cryptography,tkinter'
-echo "Yumoba pronto. Abra Yumoba.app."
-'''
+exec "$PY" -Es "$RES/yumoba.py"
+""".replace("@VERSION@",VERSION).encode()
     info = plistlib.dumps(dict(CFBundleName="Yumoba", CFBundleExecutable="Yumoba",
         CFBundleIdentifier="org.yumoba.desktop", CFBundlePackageType="APPL",
         CFBundleShortVersionString=VERSION, CFBundleVersion=VERSION))
     bundle = {"Yumoba.app/Contents/Resources/"+n: (b, 0o644) for n,b in FILES.items()}
     bundle["Yumoba.app/Contents/Info.plist"] = info, 0o644
     bundle["Yumoba.app/Contents/MacOS/Yumoba"] = launcher, 0o755
-    bundle["Preparar.command"] = setup, 0o755
-    bundle["README.md"] = FILES["README.md"], 0o644
     path = OUT/f"Yumoba-{VERSION}-macOS.zip"
     with zipfile.ZipFile(path,"w") as z:
         for name,(data,mode) in bundle.items():
@@ -115,6 +114,7 @@ echo "Yumoba pronto. Abra Yumoba.app."
             z.writestr(item, data)
     with zipfile.ZipFile(path) as z:
         assert z.testzip() is None
+        assert all(n.startswith("Yumoba.app/") for n in z.namelist())
         assert plistlib.loads(z.read("Yumoba.app/Contents/Info.plist"))["CFBundleVersion"] == VERSION
         assert (z.getinfo("Yumoba.app/Contents/MacOS/Yumoba").external_attr >> 16) & 0o111
     print(path.name)

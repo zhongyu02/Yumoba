@@ -3,7 +3,7 @@ Push-Location $PSScriptRoot
 try {
     $arquivos = @(git ls-files --cached)
     if ($LASTEXITCODE -or !$arquivos.Count) { throw 'Índice Git indisponível ou vazio.' }
-    $permitidos = @('.gitignore','Yumoba-v5.cs','Yumoba.ico','README.md','SECURITY.md','build.ps1','verificar-git.ps1','DEPENDENCIAS.md','REVISAO.md','.github/workflows/native.yml','portable/core.py','portable/terminal.py','portable/yumoba.py','portable/package.py','portable/test_portable.py','portable/requirements.txt','portable/README.md','VERSION','RELEASE.md','preparar-release.ps1')
+    $permitidos = @('.gitignore','Yumoba-v5.cs','Yumoba.ico','README.md','SECURITY.md','RdpClipboardQA.cs','RdpQA.cs','SftpQA.cs','build.ps1','verificar-git.ps1','DEPENDENCIAS.md','REVISAO.md','ARQUITETURA.md','.github/workflows/native.yml','portable/core.py','portable/monitor.py','portable/sftp_browser.py','portable/test_sftp.py','portable/test_monitor.py','portable/terminal.py','portable/yumoba.py','portable/package.py','portable/test_portable.py','portable/requirements.txt','portable/README.md','VERSION','RELEASE.md','preparar-release.ps1')
     if (Compare-Object -CaseSensitive $permitidos $arquivos) { throw 'Há um arquivo não previsto ou ausente no índice.' }
     foreach ($nome in $arquivos) {
         if ($nome -eq 'Yumoba.ico') {

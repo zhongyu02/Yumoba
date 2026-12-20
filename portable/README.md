@@ -1,29 +1,18 @@
-# Yumoba para Linux e macOS
+# Cliente portátil do Yumoba
 
-Prévia em Python 3.11+ com Tk, pyte e cryptography. SSH e SFTP usam o OpenSSH em abas. Local, Remoto e SOCKS5 abrem túneis em abas, com escuta limitada ao loopback pelo cliente. Um servidor SSH pode aplicar sua própria política de encaminhamento. Em SSH, preencha escuta, destino e porta para adicionar um encaminhamento local à conexão. Feche a aba para terminar o processo.
+Use apenas o pacote do seu sistema. O manual completo está em README.md do repositório.
 
-RDP requer FreeRDP 3 e abre uma janela independente. Use um certificado confiável com nome correspondente ao servidor. O cliente recusa certificados não confiáveis. O usuário RDP é passado literalmente, inclusive com @ e colchete final. A senha segue pela entrada padrão do cliente e não fica salva. A janela RDP pode continuar aberta ao sair do Yumoba. No SSH use o agente de chaves ou autentique no terminal. Não use segredos nos campos de identificação.
+- Linux Debian/Ubuntu compatível — instale o DEB pelo apt. Use Python 3.11+, Tk, pyte, cryptography e OpenSSH. Execute yumoba como usuário comum.
+- macOS — extraia o ZIP, mova Yumoba.app para Aplicativos e abra. Instale antes Python 3.11+ com Tk. Confirme a preparação do ambiente virtual pelo aplicativo. São necessários pacotes binários compatíveis e acesso à rede no primeiro preparo.
+- RDP abre o FreeRDP 3 em janela própria. No Mac é necessário um cliente SDL compatível. SSH e SFTP usam OpenSSH. A senha do RDP é pedida em cada conexão.
+- A opção de monitoramento do perfil pode ser desmarcada antes de conectar. Com ela ativa, cada aba SSH tenta abrir outro canal na conexão existente para consultar /proc, df e awk em servidores Linux a cada três segundos. O monitor apresenta RAM e swap em GB, usuário conectado, hostname e volumes /u01 e /u02 quando existem. A política do servidor pode impedir a coleta.
+- A senha mestra protege perfis locais e não pode ser recuperada pelo programa. Faça backup de profiles.ymp e profiles.bak em ~/.local/share/Yumoba/v6 no Linux ou ~/Library/Application Support/Yumoba/v6 no Mac.
+- Encerre sessões antes de atualizar. Os portáteis não usam o atualizador interno do Windows. A linha de produção e a de testes conflitam no mesmo lançador Linux.
 
-## Linux
+## Arquivos por sessão
 
-Em Debian com Python 3.11 ou mais recente, instale o .deb com apt install ./nome-do-pacote.deb usando o caminho real e permissões administrativas. Instale também freerdp3-x11 para RDP com X11 ou XWayland. Execute yumoba. As linhas 5 e 6 usam o mesmo lançador e não podem ficar instaladas juntas pelo apt.
+Abra uma conexão SSH para navegar na pasta remota. Use Subir, Atualizar ou o campo de endereço para navegar. Enviar e Baixar transferem um arquivo comum de cada vez para um nome livre. O envio por arrastar depende de TkDND. Renomear e Nova pasta atuam diretamente no servidor. O navegador e a coleta de métricas podem ser configurados separadamente no perfil. O painel espera a autenticação SSH terminar antes de carregar e mantém o destino isolado por aba. Se o servidor negar SFTP, use o terminal e consulte o administrador.
 
-## macOS
+Os ícones de protocolo e de arquivo são desenhos originais do Yumoba, renderizados localmente. A árvore marca sessões abertas com um ponto verde; o navegador diferencia pastas, texto, código, scripts, imagens, arquivos compactados e pacotes. O estilo usa sinais visuais familiares em clientes SSH, sem incorporar os arquivos proprietários do MobaXterm nem depender de favicons de sites.
 
-Use Python 3.11+ com Tk para a arquitetura do Mac, Intel ou Apple Silicon. O pacote depende do Python local. Não é um binário universal autônomo. Para RDP instale FreeRDP 3 com suporte a SDL, por exemplo via Homebrew. Extraia o ZIP, inspecione Preparar.command e execute-o na pasta extraída antes de mover Yumoba.app. Esse script instala dependências via pip em ~/Library/Application Support/Yumoba/runtime. A aplicação não tem assinatura nem notarização. Não desative as proteções do macOS.
-
-## Desenvolvimento
-
-Em ambiente virtual execute python3 -m pip install -r requirements.txt e python3 yumoba.py. Use python3 -m unittest -v em sessão gráfica e python3 package.py para gerar ZIP macOS e DEB. Em Linux, com appimagetool e ARCH definidos para a máquina alvo, python3 package.py --appimage também produz um AppImage que requer as dependências Python do sistema. Não há runtime embutido. Os testes com PTY precisam de um sistema POSIX.
-
-## Cofre
-
-Cada linha de versão possui cofre próprio. A senha mestra é obrigatória, sem recuperação. O cliente usa scrypt e AES-GCM. O arquivo profiles.ymp e a cópia anterior profiles.bak ficam em ~/.local/share/Yumoba/v5 ou ~/Library/Application Support/Yumoba/v5. Na linha 6 a pasta é v6. Preserve ambos ao restaurar o backup. Não há importação automática do DPAPI, do INI do MobaXterm ou da outra versão. Nunca adicione perfis ao Git.
-
-## Limites desta prévia
-
-Os pacotes foram montados e inspecionados no Windows. Valide em cada sistema a instalação, a autenticação, a PTY, o redimensionamento, os túneis, a tela cheia e a saída antes de distribuir. A interface de terminal exibe texto sem todas as cores, atalhos e recursos avançados do Windows. Não há RDP incorporado em aba, divisão de painéis ou múltiplos encaminhamentos na mesma sessão.
-
-## Área de transferência
-
-RDP exige ativar o compartilhamento no perfil e reconectar. No terminal use Ctrl+Shift+C e Ctrl+Shift+V ou o menu de contexto. No Mac use Command+C e Command+V. Sem seleção Ctrl+C interrompe. A colagem remove quebras finais e pede confirmação para quebras internas e tabulações.
+Os ícones do navegador são desenhos originais do Yumoba, renderizados localmente. Não incorporamos favicons, fontes de ícones ou imagens de terceiros; não há licença externa de ícones a atribuir.

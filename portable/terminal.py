@@ -1,5 +1,6 @@
 """Terminal POSIX em abas. O processo filho assume a PTY antes de executar o cliente."""
 import os
+import re
 import subprocess
 import sys
 import tkinter as tk
@@ -29,6 +30,11 @@ class Terminal(tk.Text):
         super().__init__(parent, background="#101823", foreground="#d4e6ec", wrap="none",
                          font=("TkFixedFont", 12), borderwidth=0, padx=8, pady=8,
                          insertbackground="#61dfc6", undo=False)
+        import tkinter.font as tkfont
+        self.face = tkfont.nametofont("TkFixedFont").copy()
+        self.face.configure(size=12)
+        self.configure(font=self.face)
+        self.styles = {}
         self.screen = pyte.Screen(80, 24)
         self.stream = pyte.ByteStream(self.screen)
         self.fd, slave = os.openpty()
@@ -36,7 +42,7 @@ class Terminal(tk.Text):
             child = ("import os,sys; os.login_tty(int(sys.argv[1])); "
                      "os.execv(sys.argv[2],sys.argv[2:])")
             self.proc = subprocess.Popen([sys.executable, "-I", "-c", child, str(slave), *args],
-                                         pass_fds=(slave,), env=dict(os.environ, TERM="xterm"))
+                                         pass_fds=(slave,), env=dict(os.environ, TERM="xterm-256color"))
         except Exception:
             os.close(self.fd)
             self.destroy()
@@ -46,6 +52,8 @@ class Terminal(tk.Text):
         os.set_blocking(self.fd, False)
         self.bind("<Configure>", self.resize)
         self.bind("<KeyPress>", self.send)
+        self.jump_history = False
+        self.jump_input = ""
         self.pending = deque()
         self.bind("<<Paste>>", self.paste_selection)
         self.bind("<<Copy>>", self.copy_selection)
@@ -85,6 +93,8 @@ class Terminal(tk.Text):
     def control_c(self, event):
         if self.tag_ranges("sel"):
             return self.copy_selection()
+        self.jump_input = ""
+        self.jump_history = False
         self.write_bytes(b"\x03")
         return "break"
 
@@ -97,8 +107,10 @@ class Terminal(tk.Text):
 
     def paste_selection(self, event=None):
         try:
-            self.write_bytes(paste_text(self.clipboard_get(), lambda: messagebox.askyesno(
-                "Confirmar colagem", "Quebras de linha podem executar comandos e tabulações podem completar texto. Colar?", default="no")))
+            data = paste_text(self.clipboard_get(), lambda: messagebox.askyesno(
+                "Confirmar colagem", "Quebras de linha podem executar comandos e tabulações podem completar texto. Colar?", default="no"))
+            self.track_jump(data.decode())
+            self.write_bytes(data)
         except (tk.TclError, ValueError):
             messagebox.showerror("Terminal", "Confira o texto, os controles e o limite de 64 KiB.")
         return "break"
@@ -123,20 +135,95 @@ class Terminal(tk.Text):
                 self.pending.clear()
                 self.bell()
 
+    def track_jump(self, text):
+        if self.jump_input is None or not getattr(self, "jump", None):
+            return
+        value = self.jump_input + text
+        candidate = value.lstrip(" ")
+        valid = len(value) <= 1024 and value.isprintable() and (
+            "ssh ".startswith(candidate) or candidate.startswith("ssh "))
+        self.jump_input = value if valid else None
+
     def send(self, event):
         if event.keysym == "F11":
             return
+        if event.keysym in ("Return", "KP_Enter"):
+            local, self.jump_input = (self.jump_input or "").strip(), ""
+            if getattr(self, "jump_history", False):
+                self.jump_history = False
+                line = self.screen.display[self.screen.cursor.y].rstrip()
+                match = re.search(r"(?:^|[#$>%❯➜])\s*(ssh\s+[^;&|<>]+)$", line)
+                if match:
+                    local = match.group(1)
+            if local.startswith("ssh ") and getattr(self,"jump",None) and self.jump(local):
+                return "break"
+        elif event.keysym in ("Up","Down","Tab"):
+            self.jump_history = True
+            self.jump_input = None
+        elif event.keysym == "BackSpace":
+            if self.jump_input is not None:
+                self.jump_input = self.jump_input[:-1]
+        elif event.char in ("\x03","\x15"):
+            self.jump_input = ""
+        elif event.char:
+            self.track_jump(event.char)
+        elif event.keysym in KEYS:
+            self.jump_input = None
         self.write_bytes(KEYS.get(event.keysym, event.char).encode())
         return "break"
+
+    def style_tag(self, key):
+        if key in self.styles:
+            return self.styles[key]
+        if len(self.styles) >= 1024:
+            return "plain"
+        import re
+        palette = {"red":"#f97583","green":"#56d69a","yellow":"#ffd166","blue":"#65adff",
+                   "magenta":"#c69aff","cyan":"#35d9ef","white":"#d4dfeb","black":"#142033"}
+        def color(value, default):
+            if re.fullmatch("[0-9a-fA-F]{6}", value):
+                return "#"+value
+            return palette.get(value.removeprefix("bright"),default)
+        fg, bg, reverse, underline = key
+        fg, bg = color(fg,"#d4e6ec"), color(bg,"#101823")
+        if reverse:
+            fg, bg = bg, fg
+        tag = "ansi"+str(len(self.styles))
+        self.tag_configure(tag, foreground=fg, background=bg, underline=underline)
+        self.styles[key] = tag
+        return tag
 
     def draw(self):
         selection = self.tag_ranges("sel")
         self.delete("1.0", "end")
         self.insert("1.0", "\n".join(self.screen.display))
+        for y, row in self.screen.buffer.items():
+            if y >= self.screen.lines:
+                continue
+            start = offset = 0
+            current = None
+            for x in range(self.screen.columns+1):
+                cell = row[x] if x < self.screen.columns else None
+                key = (cell.fg,cell.bg,cell.reverse,cell.underscore) if cell else None
+                if key != current:
+                    if current and current != ("default","default",False,False):
+                        tag = self.style_tag(current)
+                        self.tag_add(tag, f"{y+1}.{start}", f"{y+1}.{offset}")
+                    start, current = offset, key
+                if cell:
+                    offset += len(cell.data)
+        self.tag_raise("sel")
         if selection:
             self.tag_add("sel", *selection)
         c = self.screen.cursor
         self.mark_set("insert", f"{c.y+1}.{c.x}")
+
+        if not selection:
+            self.see("insert")
+
+    def activate_tab(self):
+        if self.fd is not None:
+            self.draw()
 
     def poll(self):
         if self.fd is None:
@@ -153,12 +240,18 @@ class Terminal(tk.Text):
             self.draw()
         if data == b"":
             self.stop()
+            if getattr(self, "back", None):
+                self.after_idle(self.back)
+                return
             self.insert("end", "\n[Sessão encerrada]")
             self.see("end")
             return
         self.after(25, self.poll)
 
     def stop(self, event=None):
+        if getattr(self, "shared", None):
+            self.shared.stop()
+            self.shared = None
         if self.fd is not None:
             os.close(self.fd)
             self.fd = None

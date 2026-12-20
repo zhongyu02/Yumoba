@@ -1,4 +1,4 @@
-﻿# Dependências e distribuição
+# Dependências e distribuição
 
 A compilação usa o compilador do .NET Framework e o cliente RDP ActiveX do Windows. A proteção local usa DPAPI e CNG. Nenhum desses componentes do Windows é redistribuído aqui.
 

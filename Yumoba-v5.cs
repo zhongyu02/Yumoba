@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
@@ -12,16 +12,17 @@ using System.Text;
 using System.Security.Cryptography;
 using System.Runtime.InteropServices;
 
-[assembly: System.Reflection.AssemblyTitle("Yumoba v5.8")]
+[assembly: System.Reflection.AssemblyTitle("Yumoba v6.13.6")]
 [assembly: System.Reflection.AssemblyProduct("Yumoba")]
 [assembly: System.Reflection.AssemblyDescription("Cliente de sessões para Windows • versão de testes")]
-[assembly: System.Reflection.AssemblyVersion("5.8.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("5.8.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("5.8.0")]
+[assembly: System.Reflection.AssemblyVersion("6.13.6.0")]
+[assembly: System.Reflection.AssemblyFileVersion("6.13.6.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("6.13.6")]
 
 class DesktopRdp:AxHost {
  public DesktopRdp():base("A0C63C30-F08D-4AB4-907C-34905D770C7D"){Font=new Font("Segoe UI",9,GraphicsUnit.Point);}
  public dynamic Cliente(){return GetOcx();}
+ public bool ClipboardSolicitado(){return (bool)Cliente().AdvancedSettings7.RedirectClipboard;}
  public void Preparar(Perfil p){
  dynamic r=Cliente();
  r.Server=p.Ponte>0?"127.0.0.1":p.Host;
@@ -35,6 +36,7 @@ class DesktopRdp:AxHost {
  dynamic a=r.AdvancedSettings7;
  a.RDPPort=p.Ponte>0?p.Ponte:int.Parse(p.Porta);a.EnableCredSspSupport=true;a.AuthenticationLevel=2;a.SmartSizing=!p.TamanhoFixo;a.EnableAutoReconnect=p.Reconectar;
  a.RedirectClipboard=p.CopiarRdp;a.RedirectPrinters=p.ImprimirRdp;
+ if(ClipboardSolicitado()!=p.CopiarRdp)throw new InvalidOperationException("O cliente RDP recusou a configuração da área de transferência.");
  var monitor=Screen.FromControl(this).Bounds;
  int[] larg={Math.Max(800,monitor.Width),1024,1280,1366,1600,1920,2560};int[] alt={Math.Max(600,monitor.Height),768,720,768,900,1080,1440};
  int pos=Math.Min(larg.Length-1,Math.Max(0,p.Resolucao));r.DesktopWidth=larg[pos];r.DesktopHeight=alt[pos];
@@ -43,6 +45,422 @@ class DesktopRdp:AxHost {
 }
 
 class Shell:RichTextBox {
+ // One SFTP client per SSH tab. All libssh2 calls run in Rodar's I/O loop.
+ [StructLayout(LayoutKind.Sequential)]
+ struct SftpInfo {public uint flags;public ulong size;public uint uid,gid,mode,atime,mtime;}
+ const string SftpDll="libssh2-1.dll";
+ [DllImport(SftpDll,CallingConvention=CallingConvention.Cdecl)] static extern IntPtr libssh2_sftp_init(IntPtr session);
+ [DllImport(SftpDll,CallingConvention=CallingConvention.Cdecl)] static extern int libssh2_sftp_shutdown(IntPtr s);
+ [DllImport(SftpDll,CallingConvention=CallingConvention.Cdecl)] static extern uint libssh2_sftp_last_error(IntPtr s);
+ [DllImport(SftpDll,CallingConvention=CallingConvention.Cdecl)] static extern int libssh2_sftp_symlink_ex(IntPtr s,byte[] path,int len,byte[] dest,int max,int kind);
+ [DllImport(SftpDll,CallingConvention=CallingConvention.Cdecl)] static extern IntPtr libssh2_sftp_open_ex(IntPtr s,byte[] path,int len,uint flags,int mode,int kind);
+ [DllImport(SftpDll,CallingConvention=CallingConvention.Cdecl)] static extern int libssh2_sftp_readdir_ex(IntPtr h,byte[] name,UIntPtr limit,IntPtr longname,UIntPtr max,out SftpInfo info);
+ [DllImport(SftpDll,CallingConvention=CallingConvention.Cdecl)] static extern int libssh2_sftp_close_handle(IntPtr h);
+ [DllImport(SftpDll,CallingConvention=CallingConvention.Cdecl)] static extern int libssh2_sftp_stat_ex(IntPtr s,byte[] path,int len,int kind,out SftpInfo info);
+ [DllImport(SftpDll,CallingConvention=CallingConvention.Cdecl)] static extern int libssh2_sftp_mkdir_ex(IntPtr s,byte[] path,int len,int mode);
+ [DllImport(SftpDll,CallingConvention=CallingConvention.Cdecl)] static extern int libssh2_sftp_rename_ex(IntPtr s,byte[] old,int oldlen,byte[] target,int targetlen,int flags);
+ [DllImport(SftpDll,CallingConvention=CallingConvention.Cdecl)] static extern int libssh2_sftp_unlink_ex(IntPtr s,byte[] path,int len);
+ [DllImport(SftpDll,CallingConvention=CallingConvention.Cdecl)] static extern long libssh2_sftp_read(IntPtr h,byte[] data,UIntPtr len);
+ [DllImport(SftpDll,CallingConvention=CallingConvention.Cdecl)] static extern long libssh2_sftp_write(IntPtr h,byte[] data,UIntPtr len);
+ sealed class RemoteRow {
+  public string Name;
+  public uint Mode;
+  public ulong? Size;
+  public bool Folder{get{return (Mode&61440)==16384;}}
+  public bool Regular{get{return (Mode&61440)==32768;}}
+ }
+ sealed class FileJob {public string Kind,Path,Other,Folder;}
+ readonly System.Collections.Concurrent.ConcurrentQueue<FileJob> jobs=new System.Collections.Concurrent.ConcurrentQueue<FileJob>();
+ static readonly Encoding pathUtf=new UTF8Encoding(false,true);
+ Panel files;
+ ImageList fileIcons;
+ ToolTip fileTips;
+ Label fileStatus;
+ Button cancelFile;
+ TextBox address;
+ ListView listing;
+ ProgressBar meter;
+ string folder,serverTitle;
+ bool fileBusy;
+ volatile bool cancelled;
+ IntPtr fs,handle;
+ IEnumerator<int> steps;
+ byte[] toRemove;
+ string problem;
+ bool closingFiles;
+ int stepTime,progressTime;
+ static string JoinFile(string dir,string name){return dir.TrimEnd('/')+"/"+name;}
+ static string ParentFile(string path){int i=path.LastIndexOf('/');return i<=0?"/":path.Substring(0,i);}
+ internal static bool ValidRemoteName(string name){
+  return !String.IsNullOrEmpty(name)&&name!="."&&name!=".."&&name.IndexOfAny(new[]{'/','\\'})<0&&
+   !name.Any(x=>char.IsControl(x)||(x>=0x202a&&x<=0x202e))&&Encoding.UTF8.GetByteCount(name)<=255;
+ }
+ internal static string LocalSuggestion(string name){
+  if(!ValidRemoteName(name)||name.IndexOfAny(Path.GetInvalidFileNameChars())>=0||name!=name.TrimEnd('.',' ')||
+   Regex.IsMatch(name,@"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)",RegexOptions.IgnoreCase))return "download.dat";
+  return name;
+ }
+ static string SizeLabel(ulong n){
+  double v=n;var units=new[]{"B","KiB","MiB","GiB","TiB"};int i=0;
+  while(v>=1024&&i<4){v/=1024;i++;}return v.ToString("0.#")+" "+units[i];
+ }
+ internal static string FileIconKey(string name){
+  string ext=Path.GetExtension(name??"").ToLowerInvariant();
+  if(new[]{".txt",".md",".log",".csv",".json",".yaml",".yml",".ini",".conf",".cfg",".xml",".toml"}.Contains(ext))return "text";
+  if(new[]{".py",".js",".ts",".cs",".java",".go",".rs",".c",".h",".cpp",".sql",".html",".css"}.Contains(ext))return "code";
+  if(new[]{".sh",".bash",".zsh",".ps1",".bat"}.Contains(ext))return "script";
+  if(new[]{".png",".jpg",".jpeg",".gif",".svg",".webp",".bmp",".ico"}.Contains(ext))return "image";
+  if(new[]{".zip",".tar",".gz",".tgz",".bz2",".xz",".7z",".rar"}.Contains(ext))return "archive";
+  if(new[]{".deb",".rpm",".apk",".jar",".whl"}.Contains(ext))return "package";
+  return "file";
+ }
+ static Bitmap SftpIcon(string name){
+  var image=new Bitmap(18,18);
+  Color accent=name=="folder"||name=="newfolder"?Color.FromArgb(255,198,74):
+   name=="text"?Color.FromArgb(100,190,255):name=="code"?Color.FromArgb(85,220,160):
+   name=="script"?Color.FromArgb(170,224,94):name=="image"?Color.FromArgb(218,143,255):
+   name=="archive"?Color.FromArgb(255,166,91):name=="package"?Color.FromArgb(170,157,255):
+   name=="link"?Color.FromArgb(115,186,255):Color.FromArgb(174,205,220);
+  using(var g=Graphics.FromImage(image))using(var p=new Pen(accent,1.5f))using(var fill=new SolidBrush(Color.FromArgb(43,65,83)))using(var page=new SolidBrush(Color.FromArgb(219,231,239)))using(var accentFill=new SolidBrush(accent)){
+   g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+   Action<int,int,int,int> line=(x1,y1,x2,y2)=>g.DrawLine(p,x1,y1,x2,y2);
+   if(name=="folder"||name=="newfolder"){
+    g.FillPolygon(fill,new[]{new Point(2,5),new Point(7,5),new Point(9,7),new Point(16,7),new Point(15,14),new Point(2,14)});
+    g.DrawLines(p,new[]{new Point(2,5),new Point(7,5),new Point(9,7),new Point(16,7),new Point(15,14),new Point(2,14),new Point(2,5)});
+    if(name=="newfolder"){line(8,10,12,10);line(10,8,10,12);}
+   }else if(name=="file"||name=="text"||name=="code"||name=="script"||name=="image"||name=="archive"||name=="package"){
+    g.FillPolygon(page,new[]{new Point(5,2),new Point(11,2),new Point(14,5),new Point(14,16),new Point(4,16),new Point(4,3)});
+    p.Color=accent;g.DrawLines(p,new[]{new Point(5,2),new Point(11,2),new Point(14,5),new Point(14,16),new Point(4,16),new Point(4,3),new Point(5,2)});
+    line(11,2,11,5);line(11,5,14,5);line(6,8,12,8);line(6,10,12,10);line(6,12,12,12);
+    if(name=="code"){line(8,8,6,10);line(6,10,8,12);line(11,8,13,10);line(13,10,11,12);}
+    else if(name=="script"){g.FillRectangle(fill,5,7,8,6);line(6,9,7,10);line(7,10,6,11);line(8,11,11,11);}
+    else if(name=="image"){g.FillEllipse(accentFill,6,7,2,2);g.DrawLines(p,new[]{new Point(5,13),new Point(8,10),new Point(10,12),new Point(12,9),new Point(13,13)});}
+    else if(name=="archive"){line(9,7,9,13);line(8,8,10,8);line(8,10,10,10);line(8,12,10,12);}
+    else if(name=="package"){g.DrawPolygon(p,new[]{new Point(6,9),new Point(9,7),new Point(12,9),new Point(9,11)});line(6,9,6,12);line(6,12,9,14);line(9,14,12,12);line(12,12,12,9);line(9,11,9,14);}
+   }else if(name=="link"){
+    g.DrawRectangle(p,2,4,7,6);g.DrawRectangle(p,9,8,7,6);line(6,8,12,10);
+   }else if(name=="parent"){
+    line(9,15,9,3);line(5,7,9,3);line(9,3,13,7);line(4,14,14,14);
+   }else if(name=="refresh"){
+    g.DrawArc(p,3,3,12,12,45,275);line(12,2,15,3);line(15,3,14,6);
+   }else if(name=="upload"){
+    line(9,13,9,3);line(5,7,9,3);line(9,3,13,7);line(3,12,3,15);line(3,15,15,15);line(15,15,15,12);
+   }else if(name=="download"){
+    line(9,3,9,13);line(5,9,9,13);line(9,13,13,9);line(3,12,3,15);line(3,15,15,15);line(15,15,15,12);
+   }else if(name=="rename"){
+    line(3,13,5,9);line(5,9,12,2);line(12,2,15,5);line(15,5,8,12);line(8,12,3,13);
+   }else if(name=="collapse"){line(4,6,9,11);line(9,11,14,6);}
+   else if(name=="expand"){line(4,11,9,6);line(9,6,14,11);}
+  }
+  return image;
+ }
+ Button FileButton(Control owner,string label,int x,int w,Action click){
+  var b=new Button{Text=label,Left=x,Top=2,Width=w,Height=28,FlatStyle=FlatStyle.Flat,
+   BackColor=Color.FromArgb(33,63,82),ForeColor=Color.White,Cursor=Cursors.Hand,TabStop=false};
+  string kind=label=="↑"?"parent":label=="↻"?"refresh":label=="Enviar"?"upload":label=="Baixar"?"download":label=="Nova pasta"?"newfolder":label=="Renomear"?"rename":null;
+  if(kind!=null){b.Image=fileIcons.Images[kind];b.ImageAlign=ContentAlignment.MiddleLeft;b.TextImageRelation=TextImageRelation.ImageBeforeText;
+   b.AccessibleName=label=="↑"?"Subir para a pasta pai":label=="↻"?"Atualizar arquivos":label=="Nova pasta"?"Criar nova pasta":label;
+   if(label=="↑"||label=="↻"){b.ImageAlign=ContentAlignment.MiddleCenter;b.TextImageRelation=TextImageRelation.Overlay;b.Text="";fileTips.SetToolTip(b,b.AccessibleName);}}
+  b.FlatAppearance.BorderSize=0;b.Click+=delegate{if(!fileBusy||b==cancelFile)UI.Tentar(click);};
+  owner.Controls.Add(b);return b;
+ }
+ internal void AttachFiles(Control tab,string host){
+  serverTitle=host;
+  var dark=Color.FromArgb(16,30,45);
+  var fg=Color.FromArgb(119,229,237);
+  fileTips=new ToolTip{ShowAlways=true,InitialDelay=350};
+  fileIcons=new ImageList{ColorDepth=ColorDepth.Depth32Bit,ImageSize=new Size(18,18)};
+  foreach(var name in new[]{"folder","file","text","code","script","image","archive","package","link","parent","refresh","upload","download","newfolder","rename"})fileIcons.Images.Add(name,SftpIcon(name));
+  files=new Panel{Name="SftpPanel",Dock=DockStyle.Left,Width=298,BackColor=dark,Font=new Font("Segoe UI",9)};
+  var top=new Panel{Dock=DockStyle.Top,Height=34,BackColor=Color.FromArgb(16,53,68)};
+  top.Controls.Add(new Label{Text="  SFTP   •   "+host,AutoEllipsis=true,UseMnemonic=false,Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft,ForeColor=fg});
+  var nav=new Panel{Height=34,Dock=DockStyle.Top};
+  FileButton(nav,"↑",3,32,()=>StartFile("list",ParentFile(folder??"/"),null));
+  FileButton(nav,"↻",38,32,()=>StartFile("list",folder??".",null));
+  address=new TextBox{Text=".",Left=75,Top=5,Width=217,BackColor=Color.FromArgb(30,51,72),ForeColor=Color.White,BorderStyle=BorderStyle.FixedSingle};
+  nav.Controls.Add(address);
+  address.KeyDown+=delegate(object sender,KeyEventArgs e){
+   if(e.KeyCode!=Keys.Enter)return;e.SuppressKeyPress=true;
+   var path=address.Text;
+   if(path.Length>0&&path.Length<4096&&!path.Any(char.IsControl))
+    StartFile("list",path.StartsWith("/")?path:JoinFile(folder??".",path),null);
+  };
+  var actions=new TableLayoutPanel{Name="AcoesSftp",Dock=DockStyle.Top,ColumnCount=2,RowCount=2,
+   Padding=new Padding(2),Height=Math.Max(74,files.Font.Height*2+40)};
+  for(int i=0;i<2;i++){
+   actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
+   actions.RowStyles.Add(new RowStyle(SizeType.Percent,50));
+  }
+  Action<string,Action> acao=(texto,clique)=>{
+   var b=FileButton(actions,texto,0,100,clique);b.Dock=DockStyle.Fill;b.Margin=new Padding(2);
+   b.TextAlign=ContentAlignment.MiddleCenter;b.ImageAlign=ContentAlignment.MiddleCenter;
+   b.TextImageRelation=TextImageRelation.ImageBeforeText;b.Text=" "+texto;b.AccessibleName=texto;
+   b.Resize+=delegate{b.Text=b.Width<TextRenderer.MeasureText(texto,b.Font).Width+34?"":" "+texto;};
+   fileTips.SetToolTip(b,texto);
+  };
+  acao("Enviar",()=>UploadFile(null));acao("Baixar",DownloadFile);
+  acao("Nova pasta",()=>ChangeName(true));acao("Renomear",()=>ChangeName(false));
+  listing=new ListView{Dock=DockStyle.Fill,View=View.Details,FullRowSelect=true,HideSelection=false,
+    MultiSelect=false,BackColor=dark,ForeColor=Color.WhiteSmoke,BorderStyle=BorderStyle.None,AllowDrop=true,ShowItemToolTips=true,SmallImageList=fileIcons};
+  listing.OwnerDraw=true;
+  listing.DrawColumnHeader+=delegate(object sender,DrawListViewColumnHeaderEventArgs e){
+   using(var brush=new SolidBrush(Color.FromArgb(26,45,63)))e.Graphics.FillRectangle(brush,e.Bounds);
+   TextRenderer.DrawText(e.Graphics,e.Header.Text,listing.Font,e.Bounds,Color.FromArgb(158,190,209),TextFormatFlags.VerticalCenter|TextFormatFlags.Left);
+  };
+  listing.DrawItem+=delegate(object sender,DrawListViewItemEventArgs e){e.DrawDefault=true;};
+  listing.DrawSubItem+=delegate(object sender,DrawListViewSubItemEventArgs e){e.DrawDefault=true;};
+  listing.Columns.Add("Nome",151);listing.Columns.Add("Tamanho",77);listing.Columns.Add("Modo",53);
+  listing.ItemActivate+=delegate{var row=SelectedFile();if(row==null||fileBusy)return;
+    if(row.Folder)StartFile("list",JoinFile(folder,row.Name),null);else UI.Tentar(DownloadFile);};
+  listing.DragEnter+=delegate(object sender,DragEventArgs e){if(!fileBusy&&folder!=null&&e.Data.GetDataPresent(DataFormats.FileDrop))e.Effect=DragDropEffects.Copy;};
+  listing.DragDrop+=delegate(object sender,DragEventArgs e){
+    var paths=e.Data.GetData(DataFormats.FileDrop) as string[];
+    if(paths!=null&&paths.Length==1)UI.Tentar(()=>UploadFile(paths[0]));else fileStatus.Text="Envie um arquivo de cada vez.";
+  };
+  var foot=new Panel{Dock=DockStyle.Bottom,Height=46};
+  cancelFile=FileButton(foot,"Cancelar",211,83,()=>{cancelled=true;fileStatus.Text="Cancelando…";});
+  cancelFile.Enabled=false;
+  fileStatus=new Label{Left=5,Top=1,Width=204,Height=35,AutoEllipsis=true,UseMnemonic=false,Text="Aguardando SSH…",ForeColor=fg};
+  meter=new ProgressBar{Left=4,Top=38,Width=288,Height=5};
+  foot.Controls.Add(fileStatus);foot.Controls.Add(meter);
+  files.Controls.Add(listing);files.Controls.Add(foot);files.Controls.Add(actions);files.Controls.Add(nav);files.Controls.Add(top);
+  var toggle=new Button{Name="ToggleSFTP",Dock=DockStyle.Left,Width=20,Text="‹",AccessibleName="Mostrar ou recolher arquivos SFTP",BackColor=Color.FromArgb(28,57,76),ForeColor=fg,FlatStyle=FlatStyle.Flat,TabStop=false};
+  toggle.FlatAppearance.BorderSize=0;
+  toggle.Click+=delegate{files.Visible=!files.Visible;toggle.Text=files.Visible?"‹":"›";Focus();};
+  Action ajustar=delegate{
+   int largura=files.ClientSize.Width;
+   address.Width=Math.Max(48,largura-address.Left-5);address.Top=Math.Max(1,(nav.Height-address.Height)/2);
+   cancelFile.Width=Math.Max(86,TextRenderer.MeasureText("Cancelar",cancelFile.Font).Width+14);
+   cancelFile.Left=largura-cancelFile.Width-5;fileStatus.Width=Math.Max(20,cancelFile.Left-9);
+   meter.Width=Math.Max(10,largura-8);
+   listing.Columns[0].Width=Math.Max(66,listing.ClientSize.Width-listing.Columns[1].Width-listing.Columns[2].Width);
+  };
+  files.Resize+=delegate{ajustar();};listing.Resize+=delegate{ajustar();};
+  tab.Controls.Add(toggle);tab.Controls.Add(files);ajustar();
+  if(tab.ClientSize.Width>0&&tab.ClientSize.Width<560){files.Visible=false;toggle.Text="›";}
+ }
+ RemoteRow SelectedFile(){return listing.SelectedItems.Count==0?null:(RemoteRow)listing.SelectedItems[0].Tag;}
+ string NewName(string initial){
+  using(var form=new Form{Text="SFTP • "+serverTitle,StartPosition=FormStartPosition.CenterParent,ClientSize=new Size(400,122),
+    FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false}){
+   var field=new TextBox{Text=initial,Left=14,Top=35,Width=370};
+   var ok=new Button{Text="Confirmar",DialogResult=DialogResult.OK,Left=266,Top=76,Width=118,Height=32};
+   form.Controls.Add(new Label{Text="Nome em "+folder,AutoEllipsis=true,UseMnemonic=false,Left=14,Top=9,Width=370});
+   form.Controls.Add(field);form.Controls.Add(ok);form.AcceptButton=ok;Noite.Aplicar(form);
+   if(form.ShowDialog(this)!=DialogResult.OK)return null;
+   if(!ValidRemoteName(field.Text)||listing.Items.Cast<ListViewItem>().Any(x=>((RemoteRow)x.Tag).Name==field.Text))
+    throw new Exception("Escolha um nome válido e livre.");
+   return JoinFile(folder,field.Text);
+  }
+ }
+ void ChangeName(bool create){
+  if(folder==null)return;var row=SelectedFile();
+  if(!create&&row==null){fileStatus.Text="Selecione um item.";return;}
+  var target=NewName(create?"":row.Name);
+  if(target!=null)StartFile(create?"mkdir":"rename",create?target:JoinFile(folder,row.Name),target);
+ }
+ void UploadFile(string path){
+  if(folder==null||fileBusy)return;
+  if(path==null)using(var f=new OpenFileDialog{Title="Enviar para "+serverTitle,Multiselect=false}){
+   if(f.ShowDialog(this)!=DialogResult.OK)return;path=f.FileName;
+  }
+  if(!File.Exists(path)||(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new Exception("Selecione um arquivo local comum.");
+  string target=NewName(Path.GetFileName(path));
+  if(target!=null)StartFile("put",target,path);
+ }
+ void DownloadFile(){
+  var row=SelectedFile();
+  if(row==null||!row.Regular){fileStatus.Text="Selecione um arquivo comum.";return;}
+  using(var f=new SaveFileDialog{Title="Baixar de "+serverTitle+" • escolha um nome livre",FileName=LocalSuggestion(row.Name),OverwritePrompt=false}){
+   if(f.ShowDialog(this)!=DialogResult.OK)return;
+   if(File.Exists(f.FileName))throw new IOException("Esse arquivo já existe. Escolha um nome livre.");
+   StartFile("get",JoinFile(folder,row.Name),f.FileName);
+  }
+ }
+ internal void ShowFiles(){
+
+  if(files==null)throw new InvalidOperationException("Ative o navegador SFTP em Terminal no perfil SSH e reconecte.");
+  if(files.IsDisposed)return;
+  files.Visible=true;
+  var toggle=files.Parent.Controls["ToggleSFTP"];
+  if(toggle!=null)toggle.Text="‹";
+  if(!fileBusy&&conectado)StartFile("list",folder??".",null);
+  listing.Focus();
+ }
+ internal void ReativarAba(){
+  if(fim||IsDisposed)return;
+  if(Visible){Medir();PaintGrid();}
+  if(files!=null&&!files.IsDisposed&&!fileBusy&&conectado)StartFile("list",folder??".",null);
+ }
+ void StartFile(string kind,string path,string other){
+  if(fileBusy||!conectado||fim)return;
+  fileBusy=true;cancelled=false;cancelFile.Enabled=true;
+  fileStatus.Text="Processando…";meter.Value=0;
+  jobs.Enqueue(new FileJob{Kind=kind,Path=path,Other=other,Folder=folder});
+ }
+ void FileUI(Action action){
+  if(fim||IsDisposed||!IsHandleCreated)return;
+  try{BeginInvoke((Action)delegate{if(!fim&&!IsDisposed&&files!=null&&!files.IsDisposed)action();});}catch(InvalidOperationException){}
+ }
+ void FileDone(string text){
+  fileBusy=false;meter.Value=0;cancelFile.Enabled=false;address.Text=folder??".";fileStatus.Text=text;SeguirPasta();
+ }
+ void RenderFiles(string path,List<RemoteRow> rows,string message){
+  listing.BeginUpdate();
+  try{
+   listing.Items.Clear();folder=path;
+   foreach(var r in rows.OrderByDescending(x=>x.Folder).ThenBy(x=>x.Name,StringComparer.CurrentCultureIgnoreCase)){
+    string icon=r.Folder?"folder":((r.Mode&61440)==40960?"link":FileIconKey(r.Name));
+    var item=new ListViewItem(new[]{r.Name,
+      !r.Folder&&r.Size.HasValue?SizeLabel(r.Size.Value):"",r.Mode==0?"—":Convert.ToString((int)r.Mode&4095,8).PadLeft(4,'0')}){ImageKey=icon};
+    item.Tag=r;item.ToolTipText=r.Name;
+    if(r.Folder)item.ForeColor=Color.FromArgb(110,228,239);
+    listing.Items.Add(item);
+   }
+  }finally{listing.EndUpdate();}
+  FileDone(message??(rows.Count+" itens"));
+ }
+ void SftpCheck(long rc){
+  if(rc>=0)return;
+  uint code=fs==Z?0:libssh2_sftp_last_error(fs);
+  throw new IOException(code==2?"Caminho inexistente.":code==3?"Permissão negada.":code==4?"Operação recusada. Confira o nome.":"SFTP indisponível. Use ↻ para tentar novamente.");
+ }
+ void ReportFile(long n,ulong? size){
+  if(unchecked(Environment.TickCount-progressTime)<140)return;progressTime=Environment.TickCount;
+  FileUI(delegate{
+   meter.Value=size.GetValueOrDefault()==0?0:(int)Math.Min(100,100.0*n/size.Value);
+   fileStatus.Text=SizeLabel((ulong)n)+(size.HasValue?" / "+SizeLabel(size.Value):"");
+  });
+ }
+ IEnumerable<int> RunFiles(IntPtr session,FileJob job){
+  if(fs==Z){
+   while((fs=libssh2_sftp_init(session))==Z){
+    if(libssh2_session_last_errno(session)!=-37)throw new IOException("SFTP não autorizado ou indisponível.");
+    yield return 0;
+   }
+  }
+  int rc;string msg=null;
+  byte[] path=pathUtf.GetBytes(job.Path);
+  if(job.Kind=="mkdir"||job.Kind=="rename"){
+   if(cancelled)throw new OperationCanceledException();
+   byte[] target=pathUtf.GetBytes(job.Other);
+   while((rc=job.Kind=="mkdir"?libssh2_sftp_mkdir_ex(fs,path,path.Length,488):
+     libssh2_sftp_rename_ex(fs,path,path.Length,target,target.Length,0))==-37)yield return 0;
+   SftpCheck(rc);msg="Alteração concluída.";
+  }
+  if(job.Kind=="get"||job.Kind=="put"){
+   bool upload=job.Kind=="put";ulong? size=null;
+   if(!upload){
+    SftpInfo attr;
+    while((rc=libssh2_sftp_stat_ex(fs,path,path.Length,1,out attr))==-37)yield return 0;
+    SftpCheck(rc);
+    if((attr.mode&61440)!=32768)throw new IOException("Selecione um arquivo comum.");
+    if((attr.flags&1)!=0)size=attr.size;
+   }
+   var tmp=".yumoba-"+Guid.NewGuid().ToString("N")+".part";
+   var remote=upload?pathUtf.GetBytes(JoinFile(job.Folder,tmp)):path;
+   string local=upload?job.Other:Path.Combine(Path.GetDirectoryName(job.Other),tmp);
+   bool created=false;
+   try{
+    using(var stream=new FileStream(local,upload?FileMode.Open:FileMode.CreateNew,upload?FileAccess.Read:FileAccess.Write,upload?FileShare.Read:FileShare.None)){
+     created=!upload;
+     if(upload)size=(ulong)stream.Length;
+     while((handle=libssh2_sftp_open_ex(fs,remote,remote.Length,upload?42u:1u,384,0))==Z){
+      if(libssh2_session_last_errno(session)!=-37)SftpCheck(-1);
+      yield return 0;
+     }
+     if(upload)toRemove=remote;
+     long offset=0;byte[] buf=new byte[32768];
+     while(true){
+      if(cancelled)throw new OperationCanceledException();
+      if(upload){
+       int left=stream.Read(buf,0,buf.Length);if(left==0)break;
+       while(left>0){
+        long n;
+        while((n=libssh2_sftp_write(handle,buf,(UIntPtr)(uint)left))==-37||n==0)yield return 0;
+        SftpCheck(n);left-=(int)n;offset+=n;if(left>0)Buffer.BlockCopy(buf,(int)n,buf,0,left);
+       }
+      }else{
+       long n;
+       while((n=libssh2_sftp_read(handle,buf,(UIntPtr)(uint)buf.Length))==-37)yield return 0;
+       SftpCheck(n);if(n==0)break;
+       stream.Write(buf,0,(int)n);offset+=n;
+      }
+      ReportFile(offset,size);yield return 1;
+     }
+     if(size.HasValue&&(ulong)offset!=size.Value)throw new IOException("Tamanho alterado durante a transferência.");
+    }
+    while((rc=libssh2_sftp_close_handle(handle))==-37)yield return 0;
+    handle=Z;SftpCheck(rc);
+    if(cancelled)throw new OperationCanceledException();
+    if(upload){
+     while((rc=libssh2_sftp_rename_ex(fs,remote,remote.Length,path,path.Length,0))==-37)yield return 0;
+     SftpCheck(rc);toRemove=null;msg="Envio concluído.";
+    }else{
+     File.Move(local,job.Other);created=false;
+     FileUI(()=>FileDone("Download concluído."));yield break;
+    }
+   }finally{if(created)try{File.Delete(local);}catch(IOException){}}
+  }
+  path=pathUtf.GetBytes(job.Kind=="list"?job.Path:job.Folder);
+  var bufName=new byte[8192];
+  while((rc=libssh2_sftp_symlink_ex(fs,path,path.Length,bufName,bufName.Length,2))==-37)yield return 0;
+  SftpCheck(rc);string canonical=pathUtf.GetString(bufName,0,rc);
+  if(!canonical.StartsWith("/")||canonical.Any(char.IsControl))throw new IOException("Caminho inválido.");
+  path=pathUtf.GetBytes(canonical);
+  while((handle=libssh2_sftp_open_ex(fs,path,path.Length,0,0,1))==Z){
+   if(libssh2_session_last_errno(session)!=-37)SftpCheck(-1);
+   yield return 0;
+  }
+  var result=new List<RemoteRow>();
+  while(true){
+   if(cancelled)throw new OperationCanceledException();
+   SftpInfo info;
+   while((rc=libssh2_sftp_readdir_ex(handle,bufName,(UIntPtr)(uint)bufName.Length,Z,UIntPtr.Zero,out info))==-37)yield return 0;
+   SftpCheck(rc);if(rc==0)break;
+   string name;
+   try{name=pathUtf.GetString(bufName,0,rc);}catch(DecoderFallbackException){continue;}
+   if(!ValidRemoteName(name))continue;
+   if(result.Count>=10000)throw new IOException("Limite de 10.000 itens. Abra uma subpasta.");
+   result.Add(new RemoteRow{Name=name,Mode=info.mode,Size=(info.flags&1)==0?(ulong?)null:info.size});
+   if(result.Count%64==0)yield return 1;
+  }
+  while((rc=libssh2_sftp_close_handle(handle))==-37)yield return 0;
+  handle=Z;SftpCheck(rc);FileUI(()=>RenderFiles(canonical,result,msg));
+ }
+ void PumpFiles(IntPtr session){
+  if(files==null)return;
+  try{
+   if(closingFiles){
+    if(handle!=Z){if(libssh2_sftp_close_handle(handle)==-37)return;handle=Z;}
+    if(toRemove!=null){if(libssh2_sftp_unlink_ex(fs,toRemove,toRemove.Length)==-37)return;toRemove=null;}
+    closingFiles=false;var reason=problem;FileUI(()=>FileDone(reason));return;
+   }
+   if(steps==null){
+    FileJob job;if(!jobs.TryDequeue(out job))return;
+    steps=RunFiles(session,job).GetEnumerator();stepTime=Environment.TickCount;
+   }
+   for(int i=0;i<4;i++){
+    if(!steps.MoveNext()){steps.Dispose();steps=null;return;}
+    if(steps.Current==0){
+     if(unchecked(Environment.TickCount-stepTime)>30000){stepTime=Environment.TickCount;FileUI(()=>fileStatus.Text="Aguardando o servidor SFTP…");}
+     return;
+    }
+    stepTime=Environment.TickCount;
+   }
+  }catch(Exception ex){
+   if(steps!=null)try{steps.Dispose();}catch(IOException){}steps=null;
+   problem=ex is OperationCanceledException?"Operação cancelada.":ex is IOException?ex.Message:"SFTP indisponível. Confira o servidor.";
+   closingFiles=true;
+  }
+ }
+ void EndFiles(){
+  try{if(steps!=null)steps.Dispose();}catch(Exception){}
+  if(fs!=Z)try{libssh2_sftp_shutdown(fs);}catch(Exception){}
+  FileUI(()=>FileDone("Sessão encerrada."));
+ }
+
+
 [DllImport("libssh2-1.dll",CallingConvention=CallingConvention.Cdecl)] public static extern int libssh2_init(int flags);
 [DllImport("libssh2-1.dll",CallingConvention=CallingConvention.Cdecl)] public static extern IntPtr libssh2_version(int v);
 [DllImport("libssh2-1.dll",CallingConvention=CallingConvention.Cdecl)] public static extern IntPtr libssh2_session_init_ex(IntPtr a,IntPtr b,IntPtr c,IntPtr d);
@@ -78,9 +496,9 @@ class Shell:RichTextBox {
  void Medir(){
  if(ClientSize.Width<70||ClientSize.Height<35||!Visible)return;
  int celula=Math.Max(1,TextRenderer.MeasureText("MMMMMMMMMM",Font,new Size(2048,128),TextFormatFlags.NoPadding|TextFormatFlags.SingleLine).Width/10);
- int col=Math.Min(1024,Math.Max(8,(ClientSize.Width-SystemInformation.VerticalScrollBarWidth-6)/celula));
- int lin=Math.Min(512,Math.Max(2,(ClientSize.Height-4)/Math.Max(Font.Height,1)));
- int valor=(col<<16)|lin;if(valor!=geometria){mudou=Environment.TickCount;geometria=valor;}
+ int col=Math.Min(1024,Math.Max(8,(ClientSize.Width-6)/celula));
+ int lin=Math.Min(512,Math.Max(2,(ClientSize.Height-4)/Math.Max(Font.Height+1,1)));
+ int valor=(col<<16)|lin;if(valor!=geometria){mudou=Environment.TickCount;geometria=valor;ResizeGrid(col,lin);PaintGrid();}
  }
  internal static string PrepararColagem(string texto,Func<int,bool> aceitar){
  if(string.IsNullOrEmpty(texto))return "";
@@ -99,10 +517,310 @@ class Shell:RichTextBox {
  string t=PrepararColagem(Clipboard.GetText(TextDataFormat.UnicodeText),n=>MessageBox.Show(this,
  "Colar "+n+" linha(s) no terminal? Quebras internas podem executar comandos. Tabulações podem acionar o preenchimento automático.",
  "Confirmar colagem",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)==DialogResult.Yes);
- if(t.Length!=0&&conectado)fila.Enqueue(Encoding.UTF8.GetBytes(t));
+ if(t.Length!=0){
+  if(t.Contains("\r")&&t.Split('\r').Any(PareceSSH))throw new InvalidOperationException("Cole um único comando SSH por vez para conectar o SFTP e o monitor ao destino.");
+  EntradaSSH(t);ResumeInput();
+ }if(t.Length!=0&&conectado)fila.Enqueue(Encoding.UTF8.GetBytes(t));
  Focus();
  }
+  // Encaminhamento X11 opcional. Todos os acessos à libssh2 usam a thread da sessão.
+ [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+ internal delegate void EntradaX(IntPtr s,IntPtr canal,IntPtr host,int porta,IntPtr contexto);
+ [DllImport("libssh2-1.dll",CallingConvention=CallingConvention.Cdecl)]
+ internal static extern IntPtr libssh2_session_callback_set2(IntPtr s,int tipo,EntradaX callback);
+ [DllImport("libssh2-1.dll",CallingConvention=CallingConvention.Cdecl)]
+ static extern int libssh2_channel_x11_req_ex(IntPtr c,int unico,string protocolo,string cookie,int tela);
+ internal sealed class TelaX : IDisposable {
+  internal const string Protocolo="MIT-MAGIC-COOKIE-1";
+  readonly byte[] remoto=new byte[16];
+  byte[] local;
+  readonly int porta;
+  readonly EntradaX callback;
+  readonly List<Janela> janelas=new List<Janela>();
+  internal static int Numero(string display){
+   var m=Regex.Match(display??"",@"^(?:localhost|127\.0\.0\.1)?:(\d{1,3})(?:\.0)?\z");
+   if(!m.Success)throw new IOException("X11 precisa de DISPLAY local, por exemplo 127.0.0.1:0.");
+   return int.Parse(m.Groups[1].Value);
+  }
+  static int U16(BinaryReader f){return (f.ReadByte()<<8)|f.ReadByte();}
+  static byte[] Campo(BinaryReader f){int n=U16(f);var b=f.ReadBytes(n);if(b.Length!=n)throw new EndOfStreamException();return b;}
+  internal static byte[] Autorizacao(Stream stream,int display){
+   using(var f=new BinaryReader(stream)){
+    while(stream.Position<stream.Length){
+     int familia=U16(f);byte[] endereco=Campo(f);
+     string nome=Encoding.ASCII.GetString(endereco);
+     bool ok=(familia==0&&endereco.SequenceEqual(new byte[]{127,0,0,1}))||
+      (familia==256&&(nome.Length==0||String.Equals(nome,Environment.MachineName,StringComparison.OrdinalIgnoreCase)||nome=="localhost"));
+     var numero=Encoding.ASCII.GetString(Campo(f));var protocolo=Encoding.ASCII.GetString(Campo(f));var chave=Campo(f);
+     if(ok&&numero==display.ToString()&&protocolo==Protocolo&&chave.Length==16)return chave;
+     Array.Clear(chave,0,chave.Length);
+    }
+   }
+   throw new IOException("Não há autorização MIT-MAGIC-COOKIE-1 para o display local.");
+  }
+  internal TelaX(){
+   int display=Numero(Environment.GetEnvironmentVariable("DISPLAY")??"127.0.0.1:0");
+   porta=6000+display;
+   var endpoints=System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners();
+   if(!endpoints.Any(e=>e.Port==porta&&e.Address.Equals(System.Net.IPAddress.Loopback))||
+     endpoints.Any(e=>e.Port==porta&&!System.Net.IPAddress.IsLoopback(e.Address)))
+    throw new IOException("X11 indisponível. Inicie um servidor X autenticado restrito a 127.0.0.1:"+porta+".");
+   string path=Environment.GetEnvironmentVariable("XAUTHORITY");
+   if(String.IsNullOrWhiteSpace(path))path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".Xauthority");
+   if(!Regex.IsMatch(path,@"^[A-Za-z]:[\\/]")||!File.Exists(path))throw new IOException("Configure XAUTHORITY com o arquivo local de autorização do servidor X.");
+   local=Autorizacao(File.OpenRead(path),display);
+   using(var rng=RandomNumberGenerator.Create())rng.GetBytes(remoto);
+   callback=Receber;
+  }
+  internal void Iniciar(IntPtr sessao,IntPtr canal){
+   libssh2_session_callback_set2(sessao,4,callback);
+   Ok(libssh2_channel_x11_req_ex(canal,0,Protocolo,BitConverter.ToString(remoto).Replace("-",""),0),"Servidor recusou X11. Confira X11Forwarding e xauth");
+  }
+  void Receber(IntPtr s,IntPtr canal,IntPtr host,int port,IntPtr contexto){
+   if(canal!=Z)janelas.Add(new Janela{canal=canal,fechar=janelas.Count>=8});
+  }
+  // Verificar a autorização temporária antes de conectar ao display ou copiar seu segredo.
+  internal static bool Autorizar(byte[] dados,byte[] esperado,byte[] substituto){
+   if(dados.Length<48||esperado.Length!=16||substituto.Length!=16)return false;
+   bool le=dados[0]==108;
+   if(!le&&dados[0]!=66)return false;
+   Func<int,int> n=i=>le?dados[i]+256*dados[i+1]:256*dados[i]+dados[i+1];
+   if(n(2)!=11||n(4)!=0||n(6)!=18||n(8)!=16||Encoding.ASCII.GetString(dados,12,18)!=Protocolo)return false;
+   int diff=0;for(int i=0;i<16;i++)diff|=dados[32+i]^esperado[i];
+   if(diff!=0)return false;
+   Buffer.BlockCopy(substituto,0,dados,32,16);return true;
+  }
+  sealed class Janela : IDisposable {
+   internal IntPtr canal;
+   internal bool fechar;
+   System.Net.Sockets.Socket socket;
+   readonly byte[] entrada=new byte[32768];
+   byte[] saida;
+   int inicio,tamanho;
+   readonly Stopwatch prazo=Stopwatch.StartNew();
+   internal void Passo(TelaX x){
+    if(libssh2_channel_eof(canal)!=0){fechar=true;return;}
+    if(socket==null&&prazo.ElapsedMilliseconds>10000){fechar=true;return;}
+    if(inicio==tamanho||socket==null){
+     if(inicio==tamanho)inicio=tamanho=0;
+     byte[] buf=socket==null?new byte[48-tamanho]:entrada;
+     long l=libssh2_channel_read_ex(canal,0,buf,buf.Length);
+     if(l<0&&l!=-37){fechar=true;return;}
+     if(l>0){
+      if(socket==null)Buffer.BlockCopy(buf,0,entrada,tamanho,(int)l);
+      tamanho+=(int)l;
+     }
+    }
+    if(socket==null){
+     if(tamanho<48)return;
+     if(!Autorizar(entrada,x.remoto,x.local)){fechar=true;return;}
+     socket=new System.Net.Sockets.Socket(System.Net.Sockets.AddressFamily.InterNetwork,System.Net.Sockets.SocketType.Stream,System.Net.Sockets.ProtocolType.Tcp);
+     socket.Connect(System.Net.IPAddress.Loopback,x.porta);socket.Blocking=false;socket.NoDelay=true;
+    }
+    if(tamanho>inicio&&socket.Poll(0,System.Net.Sockets.SelectMode.SelectWrite)){
+     inicio+=socket.Send(entrada,inicio,tamanho-inicio,System.Net.Sockets.SocketFlags.None);
+     if(inicio==tamanho)Array.Clear(entrada,0,tamanho);
+    }
+    if(saida==null&&socket.Poll(0,System.Net.Sockets.SelectMode.SelectRead)){
+     byte[] b=new byte[32768];int l=socket.Receive(b);
+     if(l==0){fechar=true;return;}saida=b.Take(l).ToArray();
+    }
+    if(saida!=null){
+     long k=libssh2_channel_write_ex(canal,0,saida,saida.Length);
+     if(k>0)saida=k==saida.Length?null:saida.Skip((int)k).ToArray();else if(k<0&&k!=-37)fechar=true;
+    }
+   }
+   public void Dispose(){if(socket!=null)socket.Dispose();Array.Clear(entrada,0,entrada.Length);}
+  }
+  internal void Bombear(){
+   for(int i=janelas.Count-1;i>=0;i--){
+    var j=janelas[i];
+    if(!j.fechar)try{j.Passo(this);}catch(System.Net.Sockets.SocketException){j.fechar=true;}
+    if(j.fechar&&libssh2_channel_free(j.canal)!=-37){j.Dispose();janelas.RemoveAt(i);}
+   }
+  }
+  public void Dispose(){
+   foreach(var j in janelas)j.Dispose();
+   janelas.Clear();Array.Clear(local,0,local.Length);Array.Clear(remoto,0,remoto.Length);GC.KeepAlive(callback);
+  }
+ }
+
+
+ internal Action<string> FimSSH;
+ internal Action<Perfil> Salto;
+ // O terminal mantém somente um possível comando SSH iniciado nesta linha.
+ // Qualquer outra entrada é descartada pelo reconhecedor até o próximo Enter.
+ string comandoLocal="";
+ int colunaLocal;
+ bool navegou,esperandoEco;
+ int pedidoHistorico;
+
+ internal void ReiniciarLinha(){
+  comandoLocal="";colunaLocal=0;navegou=false;
+ }
+ internal void EntradaSSH(string parte){
+  if(!conectado||Salto==null||comandoLocal==null)return;
+  if(parte.Length>1024||parte.Any(Char.IsControl)){comandoLocal=null;return;}
+  var v=comandoLocal.Insert(colunaLocal,parte);
+  string inicio=v.TrimStart();
+  if(v.Length<=1024&&("ssh ".StartsWith(inicio,StringComparison.Ordinal)||inicio.StartsWith("ssh ",StringComparison.Ordinal))){
+   comandoLocal=v;colunaLocal+=parte.Length;
+  }else comandoLocal=null;
+ }
+ void EdicaoSSH(Keys k){
+  if(k==Keys.Up||k==Keys.Down||k==Keys.Tab){
+   navegou=true;pedidoHistorico=Environment.TickCount;comandoLocal=null;return;
+  }
+  if(comandoLocal==null)return;
+  switch(k){
+   case Keys.Left:colunaLocal=Math.Max(0,colunaLocal-1);break;
+   case Keys.Right:colunaLocal=Math.Min(comandoLocal.Length,colunaLocal+1);break;
+   case Keys.Home:colunaLocal=0;break;
+   case Keys.End:colunaLocal=comandoLocal.Length;break;
+   case Keys.Back:if(colunaLocal>0)comandoLocal=comandoLocal.Remove(--colunaLocal,1);break;
+   case Keys.Delete:if(colunaLocal<comandoLocal.Length)comandoLocal=comandoLocal.Remove(colunaLocal,1);break;
+   case Keys.Escape:comandoLocal=null;break;
+  }
+ }
+ string ultimaPasta,pendentePasta;
+ bool coletandoOsc;
+ readonly StringBuilder oscPasta=new StringBuilder();
+ internal static Perfil DestinoSSH(string linha,string usuario){
+  if(String.IsNullOrEmpty(linha)||linha.Length>4096)return null;
+  var m=Regex.Match(linha,@"(?:^|[#$>%❯➜])\s*ssh\s+(?<args>[^;&|<>]+)\z");
+  if(!m.Success)return null;
+  string host=null,user=null,porta=null;
+  var args=Regex.Split(m.Groups["args"].Value.Trim(),@"\s+");
+  for(int i=0;i<args.Length;i++){
+   var arg=args[i];
+   if(arg.StartsWith("-p")||arg.StartsWith("-l")){
+    string val=arg.Length>2?arg.Substring(2):++i<args.Length?args[i]:"";
+    if(val.Length==0)return null;
+    if(arg[1]=='p'){if(porta!=null||!Regex.IsMatch(val,@"^[0-9]{1,5}$"))return null;porta=val;}
+    else{if(user!=null)return null;user=val;}
+   }else{
+    if(host!=null||arg.StartsWith("-"))return null;
+    var h=Regex.Match(arg,@"^(?:(?<u>[\w.-]+)@)?(?<h>[\w.-]+|\[[a-fA-F0-9:]+\]|[a-fA-F0-9]*:[a-fA-F0-9:]+)$");
+    if(!h.Success)return null;
+    if(h.Groups["u"].Success){if(user!=null)return null;user=h.Groups["u"].Value;}
+    host=h.Groups["h"].Value.Trim('[',']');
+   }
+  }
+  if(String.IsNullOrEmpty(host))return null;
+  bool implicito=user==null;
+  user=user??usuario;
+  var p=new Perfil{Tipo="SSH",Nome=user+"@"+host,Host=host,Usuario=user,Porta=porta??"22",UsuarioImplicito=implicito};
+  try{p.Validar();return p;}catch(Exception){return null;}
+ }
+ internal string LinhaSSH(){
+  if(screen.y<0||screen.y>=screen.rows.Count)return "";
+  var r=screen.rows[screen.y];
+  var texto=new string(r.Select(c=>c.ch=='\0'?' ':c.ch).ToArray()).TrimEnd();
+  return normal!=null&&!Regex.IsMatch(texto,@"\[[^\]]+@[^\]]+\][#$]\s+ssh\s")?"":texto;
+ }
+ internal static bool PareceSSH(string s){return Regex.IsMatch(s,@"(?:^|[#$>%❯➜])\s*ssh(?:\s|$)");}
+ internal static string ComandoVisivel(string linha){
+  if(linha==null||linha.Length>4096)return null;
+  var m=Regex.Match(linha,@"(?:^|[#$>%❯➜])\s*(ssh\s+[^;&|<>\r\n]+)\s*\z");
+  if(!m.Success)return null;
+  var cmd=m.Groups[1].Value.Trim();
+  return DestinoSSH(cmd,"user")!=null?cmd:null;
+ }
+ void EnterSSH(){
+  if(esperandoEco)return;
+  if(navegou&&Salto!=null&&normal==null&&unchecked(Environment.TickCount-pedidoHistorico)<1600&&ComandoVisivel(LinhaSSH())==null){
+   // Esperar o eco da navegação, sem disparar a conexão externa antes de conhecer o destino.
+   esperandoEco=true;
+   var tempo=Stopwatch.StartNew();
+   var espera=new System.Windows.Forms.Timer{Interval=35};
+   espera.Tick+=delegate{
+    string texto=LinhaSSH();
+    if(!fim&&conectado&&tempo.ElapsedMilliseconds<1100&&ComandoVisivel(texto)==null&&
+       (tempo.ElapsedMilliseconds<170||String.IsNullOrWhiteSpace(texto)||Regex.IsMatch(texto,@"[#$>%❯➜]\s*$")))return;
+    espera.Dispose();esperandoEco=false;
+    if(!fim&&conectado)ExecutarLinhaSSH();
+   };
+   espera.Start();return;
+  }
+  ExecutarLinhaSSH();
+ }
+ void ExecutarLinhaSSH(){
+  string local=(comandoLocal??"").Trim();
+  // Uma seleção explícita no histórico pode vir de outra sessão do Bash.
+  // Aceitar só a linha interativa atual, jamais executar texto recebido espontaneamente.
+  if(Salto!=null&&navegou&&(normal==null||Regex.IsMatch(LinhaSSH(),@"\[[^\]]+@[^\]]+\][#$]\s+ssh\s"))){
+   string escolhido=ComandoVisivel(LinhaSSH());
+   if(escolhido!=null)local=escolhido;
+  }
+  ReiniciarLinha();
+  if(Salto!=null&&(normal==null||Regex.IsMatch(LinhaSSH(),@"\[[^\]]+@[^\]]+\][#$]\s+ssh\s"))&&local.StartsWith("ssh ",StringComparison.Ordinal)){
+   var alvo=DestinoSSH(local,loginSalto);
+   if(alvo!=null){
+    // Não enviar Enter ao catálogo. Limpar só a linha digitada e usar o túnel gerenciado.
+    fila.Enqueue(new byte[]{3});
+
+    UI.Tentar(()=>Salto(alvo));return;
+   }
+   if(!local.Contains(";")&&!local.Contains("|")&&!local.Contains("&")){
+    fila.Enqueue(new byte[]{3});
+    Escrever("\r\nUse ssh [-p porta] [-l usuário] [usuário@]host para abrir o destino com SFTP e diagnóstico.\r\n");
+    return;
+   }
+  }
+  fila.Enqueue(new byte[]{13});
+ }
+ internal static string PastaOSC(string valor){
+  if(valor==null||!valor.StartsWith("7;file://",StringComparison.Ordinal)||valor.Length>4096)return null;
+  int barra=valor.IndexOf('/',9);
+  if(barra<0)return null;
+  string caminho=Uri.UnescapeDataString(valor.Substring(barra));
+  if(caminho.Any(Char.IsControl)||caminho.Contains("\\")||caminho.Split('/').Contains(".."))return null;
+  return caminho;
+ }
+ void PastaRecebida(string valor){
+  var path=PastaOSC(valor);
+  if(path==null||path==ultimaPasta||files==null||!conectado)return;
+  ultimaPasta=path;pendentePasta=path;SeguirPasta();
+ }
+ void SeguirPasta(){
+  if(pendentePasta==null||fileBusy||fim||!conectado)return;
+  var path=pendentePasta;pendentePasta=null;
+  if(folder!=path)StartFile("list",path,null);
+ }
+ internal const string IntegracaoBash=@"if [[ -n $BASH_VERSION && $PROMPT_COMMAND != *yumoba_pwd* ]]; then yumoba_pwd(){ printf '\033]7;file://%s%s\007' ""$HOSTNAME"" ""$PWD""; }; PROMPT_COMMAND+=(yumoba_pwd); fi";
+ void SugerirPasta(){
+  if(!conectado||files==null||normal!=null)return;
+  if(MessageBox.Show(this,"No prompt vazio do Bash, inserir o comando abaixo? Confira e pressione Enter para ativar até sair. Não modifica arquivos.\n\n"+IntegracaoBash,"Seguir pasta no SFTP",MessageBoxButtons.YesNo)==DialogResult.Yes){
+   fila.Enqueue(Encoding.UTF8.GetBytes(IntegracaoBash));Focus();
+  }
+ }
+
+
+ string loginSalto,origemSalto;
+ internal void LoginAtual(string usuario){loginSalto=usuario;}
+ bool AbrirSalto(){
+ if(!conectado||Salto==null)return false;
+ var destino=DestinoSSH(LinhaSSH(),loginSalto);
+ using(var f=new Form{Text="SSH via "+origemSalto,ClientSize=new Size(480,204),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false}){
+ var label=new Label{Left=14,Top=12,Width=450,Height=40,Text="Conectar nesta aba com diagnóstico e SFTP do destino via "+origemSalto+"? Confira o usuário e o host antes de conectar."};
+ var campo=new TextBox{Left=14,Top=56,Width=450,Text=destino==null?"ssh ":"ssh "+(destino.Porta=="22"?"":"-p "+destino.Porta+" ")+destino.Usuario+"@"+(destino.Host.Contains(":")?"["+destino.Host+"]":destino.Host)};
+ var dica=new Label{Left=14,Top=85,Width=450,Height=32,Text="Exemplo: ssh -p 22 usuario@servidor. O monitor e o SFTP acompanham o destino."};
+ var cx=new CheckBox{Left=14,Top=121,Width=450,Text="Encaminhar X11 para o servidor X local (experimental)"};f.Controls.Add(cx);
+ var abrir=new Button{Left=14,Top=160,Width=138,Text="Conectar aqui",DialogResult=DialogResult.Yes};
+ var cancelar=new Button{Left=324,Top=160,Width=140,Text="Cancelar",DialogResult=DialogResult.Cancel};
+ f.Controls.AddRange(new Control[]{label,campo,dica,abrir,cancelar});f.CancelButton=cancelar;f.AcceptButton=abrir;
+ f.Shown+=delegate{campo.Focus();campo.Select(campo.TextLength,0);};
+ var escolha=f.ShowDialog(this);
+
+ if(escolha!=DialogResult.Yes)return true;
+ destino=DestinoSSH(campo.Text.Trim(),loginSalto);
+ if(destino==null||!campo.Text.Trim().StartsWith("ssh ")){MessageBox.Show(this,"Use ssh [-p porta] usuario@host.");return true;}
+ ReiniciarLinha();
+ destino.X11=cx.Checked;UI.Tentar(()=>Salto(destino));return true;
+ }
+ }
  bool Atalho(Keys k){
+ if(k==(Keys.Control|Keys.Shift|Keys.J)&&AbrirSalto())return true;
  if(k==(Keys.Control|Keys.Shift|Keys.C)||k==(Keys.Control|Keys.Insert)||(k==(Keys.Control|Keys.C)&&SelectionLength>0)){
  UI.Tentar(CopiarTexto);return true;
  }
@@ -115,74 +833,347 @@ class Shell:RichTextBox {
  if(Atalho(keyData))return true;
  if(conectado&&(keyData&Keys.Modifiers)==Keys.Control){
  var code=keyData&Keys.KeyCode;
- if(code>=Keys.A&&code<=Keys.Z&&code!=Keys.V){fila.Enqueue(new byte[]{(byte)(1+(int)code-(int)Keys.A)});return true;}
+ if(code==Keys.M){EnterSSH();return true;}
+ if(code>=Keys.A&&code<=Keys.Z&&code!=Keys.V){if(code==Keys.C||code==Keys.U)ReiniciarLinha();else {comandoLocal=null;if(code==Keys.R||code==Keys.P||code==Keys.N){navegou=true;pedidoHistorico=Environment.TickCount;}}fila.Enqueue(new byte[]{(byte)(1+(int)code-(int)Keys.A)});return true;}
  }
  return base.ProcessCmdKey(ref msg,keyData);
  }
 
  public Shell(){
- Dock=DockStyle.Fill;ReadOnly=true;DetectUrls=false;WordWrap=false;BorderStyle=BorderStyle.None;BackColor=Color.FromArgb(19,30,44);ForeColor=Color.WhiteSmoke;Font=new Font("Consolas",11);
+ Dock=DockStyle.Fill;ReadOnly=true;DetectUrls=false;WordWrap=false;ScrollBars=RichTextBoxScrollBars.ForcedVertical;BorderStyle=BorderStyle.None;BackColor=Color.FromArgb(16,27,41);ForeColor=Color.WhiteSmoke;Font=new Font("Consolas",11);
  Resize+=delegate{Medir();};VisibleChanged+=delegate{Medir();};FontChanged+=delegate{Medir();};
  HideSelection=false;ShortcutsEnabled=false;
  var menuTexto=new ContextMenuStrip();
  var copia=menuTexto.Items.Add("Copiar seleção    Ctrl+Shift+C",null,delegate{UI.Tentar(CopiarTexto);});
  var cola=menuTexto.Items.Add("Colar no terminal    Ctrl+Shift+V",null,delegate{UI.Tentar(ColarTexto);});
  menuTexto.Items.Add("Selecionar tudo",null,delegate{SelectAll();});
- menuTexto.Opening+=delegate{copia.Enabled=SelectionLength>0;cola.Enabled=conectado;};
+ var saltoItem=menuTexto.Items.Add("SSH via este servidor    Ctrl+Shift+J",null,delegate{AbrirSalto();});
+ var seguir=menuTexto.Items.Add("Seguir pasta do Bash no SFTP",null,delegate{SugerirPasta();});
+ menuTexto.Opening+=delegate{seguir.Enabled=conectado&&files!=null;saltoItem.Enabled=conectado&&Salto!=null;copia.Enabled=SelectionLength>0;cola.Enabled=conectado;};
  ContextMenuStrip=menuTexto;
- Disposed+=delegate{fim=true;menuTexto.Dispose();};
+  Disposed+=delegate{fim=true;menuTexto.Dispose();if(fileTips!=null)fileTips.Dispose();if(fileIcons!=null)fileIcons.Dispose();};
  }
  protected override bool IsInputKey(Keys k){return true;}
  protected override void OnKeyDown(KeyEventArgs e){
+ if(esperandoEco){e.SuppressKeyPress=true;return;}
+ if(conectado&&e.KeyCode==Keys.Enter){ResumeInput();EnterSSH();e.SuppressKeyPress=true;return;}
+ if(e.Control&&(e.KeyCode==Keys.C||e.KeyCode==Keys.U))ReiniciarLinha();
+ else EdicaoSSH(e.KeyCode);
  if(Atalho(e.KeyData)){e.SuppressKeyPress=true;return;}
  if(!conectado)return;
  string t=null;
  switch(e.KeyCode){case Keys.Up:t="\x1b[A";break;case Keys.Down:t="\x1b[B";break;case Keys.Left:t="\x1b[D";break;case Keys.Right:t="\x1b[C";break;case Keys.Delete:t="\x1b[3~";break;case Keys.Home:t="\x1b[H";break;case Keys.End:t="\x1b[F";break;case Keys.Back:t=CtrlH?"\b":"\x7f";break;case Keys.Tab:t="\t";break;case Keys.Enter:t="\r";break;case Keys.Escape:t="\x1b";break;case Keys.C:if(e.Control)t="\x03";break;}
- if(t!=null){if(t.Length>0)fila.Enqueue(Encoding.UTF8.GetBytes(t));e.SuppressKeyPress=true;}
+ if(t!=null){if(applicationKeys&&t.Length==3&&t[1]=='[')t="\x1bO"+t[2];ResumeInput();if(t.Length>0)fila.Enqueue(Encoding.UTF8.GetBytes(t));e.SuppressKeyPress=true;}
  }
- protected override void OnKeyPress(KeyPressEventArgs e){if(conectado)fila.Enqueue(Encoding.UTF8.GetBytes(new[]{e.KeyChar}));e.Handled=true;}
+ protected override void OnKeyPress(KeyPressEventArgs e){if(conectado&&!esperandoEco){if(e.KeyChar==13){EnterSSH();e.Handled=true;return;}EntradaSSH(e.KeyChar.ToString());ResumeInput();fila.Enqueue(Encoding.UTF8.GetBytes(new[]{e.KeyChar}));}e.Handled=true;}
 
  public bool CtrlH;
- int esc,pos,baseLinha;
- string seq="";
- StringBuilder linha=new StringBuilder();
- void Csi(char op){
- int n;if(!int.TryParse(seq.Split(';')[0],out n))n=0;n=Math.Min(4096,Math.Max(0,n));int qtd=Math.Max(1,n);
- switch(op){
- case 'K':if(n==2){linha.Clear();pos=0;}else if(n==1){for(int i=0;i<=pos&&i<linha.Length;i++)linha[i]=' ';}else if(pos<linha.Length)linha.Length=pos;break;
- case 'D':pos=Math.Max(0,pos-qtd);break;
- case 'C':pos=Math.Min(4096,pos+qtd);break;
- case 'G':pos=qtd-1;break;
- case 'P':if(pos<linha.Length)linha.Remove(pos,Math.Min(qtd,linha.Length-pos));break;
- case '@':if(pos<=linha.Length)linha.Insert(pos,new string(' ',qtd));break;
- case 'J':if(n==2||n==3){Clear();baseLinha=pos=0;linha.Clear();}break;
+ struct Cell {
+  public char ch; public int style;
+  public Cell(char c,int s){ch=c;style=s;}
  }
+ class ScreenBuffer {
+  public List<Cell[]> rows=new List<Cell[]>();
+  public int x,y,sx,sy,top,bottom;
+ }
+ ScreenBuffer screen=new ScreenBuffer(),normal;
+ Queue<Cell[]> history=new Queue<Cell[]>();
+ int cols,lines,style,state;
+ bool follow=true,showCursor=true,applicationKeys,wrap=true,origin;
+ string sequence="";
+ int Clamp(int n,int max){return Math.Max(0,Math.Min(max,n));}
+ Cell[] Blank(){return new Cell[cols];}
+ void ResizeGrid(int width,int height){
+  cols=width;lines=height;
+  foreach(var b in new[]{screen,normal}){
+   if(b==null)continue;
+   while(b.y>=lines){
+    if(b==normal||normal==null)Remember(b.rows[0]);
+    b.rows.RemoveAt(0);b.y--;
+   }
+   while(b.rows.Count>lines)b.rows.RemoveAt(lines);
+   for(int i=0;i<b.rows.Count;i++){var r=b.rows[i];Array.Resize(ref r,cols);b.rows[i]=r;}
+   while(b.rows.Count<lines)b.rows.Add(Blank());
+   b.x=Clamp(b.x,cols-1);b.top=0;b.bottom=lines-1;
+  }
+ }
+ void Remember(Cell[] r){
+  history.Enqueue(r);
+  while(history.Count>Math.Min(1500,180000/cols))history.Dequeue();
+ }
+ void Shift(int start,bool up){
+  var b=screen;
+  if(start>b.bottom)return;
+  if(up&&start==0&&b.bottom==lines-1&&normal==null)Remember(b.rows[0]);
+  b.rows.RemoveAt(up?start:b.bottom);
+  b.rows.Insert(up?b.bottom:start,Blank());
+ }
+ void IndexLine(){
+  if(screen.y==screen.bottom)Shift(screen.top,true);
+  else screen.y=Math.Min(lines-1,screen.y+1);
+ }
+ void Erase(int row,int start,int end){
+  var r=screen.rows[row];
+  for(int i=start;i<Math.Min(cols,end);i++)r[i]=new Cell(' ',style&0x3fe00);
+ }
+ void Sgr(int[] args){
+  for(int i=0;i<args.Length;i++){
+   int n=args[i];
+   if(n==0)style=0;
+   if(n==1)style|=1<<18;
+   if(n==22)style&=~(1<<18);
+   if(n==7)style|=1<<19;
+   if(n==27)style&=~(1<<19);
+   if(n==4)style|=1<<20;
+   if(n==24)style&=~(1<<20);
+   int c=-1;
+   bool bg=n==48||n>=40&&n<=47||n==49||n>=100;
+   if(n==39||n==49)c=0;
+   if(n>=30&&n<=37||n>=40&&n<=47)c=n%10+1;
+   if(n>=90&&n<=97||n>=100&&n<=107)c=n%10+9;
+   if((n==38||n==48)&&i+2<args.Length){
+    if(args[i+1]==5){c=Clamp(args[i+2],255)+1;i+=2;}
+    else if(args[i+1]==2&&i+4<args.Length){
+     c=17+36*Clamp(args[i+2]/43,5)+6*Clamp(args[i+3]/43,5)+Clamp(args[i+4]/43,5);i+=4;
+    }
+   }
+   if(c>=0)style=bg?(style&~0x3fe00)|(c<<9):(style&~511)|c;
+  }
+ }
+ void Csi(char op){
+  var b=screen;
+  int[] a=sequence.TrimStart('?').Split(';').Select(s=>{int v;return int.TryParse(s,out v)?Clamp(v,4096):0;}).ToArray();
+  int n=a[0],k=Math.Max(1,n),x=Math.Min(cols-1,b.x),y=b.y;
+  int lo=origin?b.top:0,hi=origin?b.bottom:lines-1;
+  var row=b.rows[y];
+  switch(op){
+   case 'm':Sgr(a);return;
+   case 'h':case 'l':
+    if(!sequence.StartsWith("?"))return;
+    bool on=op=='h';
+    foreach(int mode in a){
+     if(mode==1)applicationKeys=on;
+     if(mode==25)showCursor=on;
+     if(mode==7)wrap=on;
+     if(mode==6){origin=on;b.x=0;b.y=on?b.top:0;}
+     if(mode==1049||mode==47||mode==1047){
+      if(on&&normal==null){ReiniciarLinha();normal=screen;screen=new ScreenBuffer();ResizeGrid(cols,lines);}
+      else if(!on&&normal!=null){ReiniciarLinha();screen=normal;normal=null;}
+      follow=true;
+     }
+    }return;
+   case 'A':case 'F':y-=k;if(op=='F')x=0;break;
+   case 'B':case 'E':case 'e':y+=k;if(op=='E')x=0;break;
+   case 'D':x-=k;break;
+   case 'C':case 'a':x+=k;break;
+   case 'G':case '\u0060':x=k-1;break;
+   case 'd':y=lo+k-1;break;
+   case 'H':case 'f':y=lo+k-1;x=a.Length>1?a[1]-1:0;break;
+   case 's':b.sx=x;b.sy=y;return;
+   case 'u':x=b.sx;y=b.sy;break;
+   case 'r':
+    int last=a.Length>1&&a[1]>0?a[1]:lines;
+    if(k<last&&last<=lines){b.top=k-1;b.bottom=last-1;b.x=0;b.y=origin?b.top:0;}return;
+   case 'K':Erase(y,n==0?x:0,n==1?x+1:cols);break;
+   case 'J':
+    if(n==3){history.Clear();return;}
+    if(n<=2)for(int i=0;i<lines;i++){
+     if(n==0&&i<y||n==1&&i>y)continue;
+     Erase(i,n==0&&i==y?x:0,n==1&&i==y?x+1:cols);
+    }break;
+   case 'X':Erase(y,x,x+k);break;
+   case 'P':case '@':
+    k=Math.Min(cols-x,k);
+    if(op=='P'){Array.Copy(row,x+k,row,x,cols-x-k);Erase(y,cols-k,cols);}
+    else{Array.Copy(row,x,row,x+k,cols-x-k);Erase(y,x,x+k);}break;
+   case 'L':case 'M':case 'S':case 'T':
+    for(int i=0;i<Math.Min(lines,k);i++)Shift(op=='L'||op=='M'?y:b.top,op=='M'||op=='S');break;
+   default:return;
+  }
+  b.x=Clamp(x,cols-1);b.y=Math.Max(lo,Clamp(y,hi));
+ }
+ void Feed(char ch){
+  var b=screen;
+  if(state==3||state==4){
+   if(ch=='\a'||state==4&&ch=='\\'){
+    state=0;if(coletandoOsc)PastaRecebida(oscPasta.ToString());oscPasta.Clear();coletandoOsc=false;
+   }else if(ch==27)state=4;
+   else{state=3;if(coletandoOsc&&oscPasta.Length<4096)oscPasta.Append(ch);else coletandoOsc=false;}
+   return;
+  }
+if(ch==27){state=1;sequence="";return;}
+  if(state==5){state=0;return;}
+  if(state==1){
+   state=0;
+   switch(ch){
+    case '[':state=2;break;
+    case ']':case 'P':case '_':case '^':coletandoOsc=ch==']';oscPasta.Clear();state=3;break;
+    case '(':case ')':case '%':state=5;break;
+    case '7':Csi('s');break;
+    case '8':Csi('u');break;
+    case 'M':if(b.y==b.top)Shift(b.top,false);else b.y=Math.Max(0,b.y-1);break;
+    case 'D':IndexLine();break;
+    case 'E':b.x=0;IndexLine();break;
+   }return;
+  }
+  if(state==2){
+   if(ch>='@'&&ch<='~'){Csi(ch);state=0;}
+   else if(sequence.Length<128)sequence+=ch;return;
+  }
+  if(ch=='\r'){b.x=0;return;}
+  if(ch=='\n'){b.x=0;IndexLine();return;}
+  if(ch=='\b'){b.x=Math.Max(0,b.x-1);return;}
+  if(ch=='\t'){b.x=Math.Min(cols-1,(b.x/8+1)*8);return;}
+  if(ch<' '||ch==127)return;
+  if(b.x>=cols){if(wrap){b.x=0;IndexLine();}else b.x=cols-1;}
+  b.rows[b.y][b.x++]=new Cell(ch,style);
+ }
+ static string Palette(){
+  var p=new StringBuilder(@"{\colortbl ;");
+  int[] baseColors={0x142033,0xf97583,0x56d69a,0xffd166,0x65adff,0xc69aff,0x35d9ef,0xd4dfeb,
+   0x798ca5,0xff8994,0x85efbb,0xffdf83,0x86c5ff,0xdcb9ff,0x82f4ff,0xffffff};
+  int[] levels={0,95,135,175,215,255};
+  for(int i=0;i<258;i++){
+   int j=i-16;
+   int rgb=i<16?baseColors[i]:i<232?(levels[j/36]<<16)+(levels[j/6%6]<<8)+levels[j%6]:
+    i<256?(8+(i-232)*10)*65793:i==256?0xe2edf6:0x101b29;
+   p.AppendFormat(@"\red{0}\green{1}\blue{2};",rgb>>16,(rgb>>8)&255,rgb&255);
+  }
+  return p.Append("}").ToString();
+ }
+ static readonly string palette=Palette();
+ static readonly Regex highlights=new Regex(@"(?<user>[\w.-]+@[\w.-]+)|(?<ip>\b(?:\d{1,3}\.){3}\d{1,3}\b)|(?<error>\b(?:error|failed|fatal|failure|denied)\b)|(?<warn>\b(?:warn|warning)\b)|(?<ok>\b(?:success|active|ok|running)\b)|(?<path>(?:~|/)[\w./~-]*)",RegexOptions.IgnoreCase|RegexOptions.Compiled);
+ int LengthOf(Cell[] r){
+  int n=r.Length;
+  while(n>0&&r[n-1].ch<=' '&&(r[n-1].style&0xbfe00)==0)n--;
+  return n;
+ }
+ void RenderRow(StringBuilder output,Cell[] r,int len){
+  char[] chars=new char[len];int[] styles=new int[len];
+  for(int i=0;i<len;i++){chars[i]=r[i].ch==0?' ':r[i].ch;styles[i]=r[i].style;}
+  if(normal==null)foreach(Match m in highlights.Matches(new string(chars))){
+   int color=m.Groups["user"].Success?7:m.Groups["ip"].Success?6:m.Groups["error"].Success?2:m.Groups["warn"].Success?4:m.Groups["ok"].Success?3:5;
+   for(int i=m.Index;i<m.Index+m.Length;i++)if(styles[i]==0)styles[i]=color;
+  }
+  int old=-1;
+  for(int i=0;i<len;i++){
+   int s=styles[i];
+   if(old!=s){
+    int fg=s&511,bg=(s>>9)&511;
+    if(fg==0)fg=257;if(bg==0)bg=258;
+    if((s&(1<<19))!=0){int t=fg;fg=bg;bg=t;}
+    output.Append(@"\cf").Append(fg).Append(@"\highlight").Append(bg)
+     .Append((s&(1<<18))!=0?@"\b":@"\b0").Append((s&(1<<20))!=0?@"\ul ":@"\ul0 ");
+    old=s;
+   }
+   char c=chars[i];
+   if(c>126)output.Append(@"\u").Append((short)c).Append('?');
+   else{if(c=='\\'||c=='{'||c=='}')output.Append('\\');output.Append(c);}
+  }
+ }
+ [DllImport("user32.dll")]static extern IntPtr SendMessage(IntPtr h,int msg,IntPtr w,IntPtr l);
+ int FirstLine(){return (int)SendMessage(Handle,206,IntPtr.Zero,IntPtr.Zero);}
+ void ScrollLines(int delta){SendMessage(Handle,182,IntPtr.Zero,(IntPtr)delta);}
+ protected override void OnMouseWheel(MouseEventArgs e){
+  base.OnMouseWheel(e);
+  follow=e.Delta<0?false:FirstLine()+lines>=GetLineFromCharIndex(TextLength)+1;
+ }
+ protected override void WndProc(ref Message m){
+  base.WndProc(ref m);
+  if(m.Msg==277&&!painting&&IsHandleCreated)follow=FirstLine()+lines>=GetLineFromCharIndex(TextLength)+1;
+ }
+ int previousOffset=-1;
+ Cell[] previousTail;
+ void ResumeInput(){
+  if(follow&&SelectionLength==0)return;
+  follow=true;
+  if(SelectionLength!=0)Select(SelectionStart,0);
+  if(cols>0)PaintGrid();
+ }
+ bool painting;
+ void PaintGrid(){
+  if(painting||IsDisposed||cols==0)return;
+  painting=true;
+  try{
+   int first=FirstLine(),start=SelectionStart,count=SelectionLength,offset=0,caret=0;
+   var o=new StringBuilder(@"{\rtf1\ansi\deff0{\fonttbl{\f0\fmodern Consolas;}}");
+   o.Append(palette).Append(@"\f0\fs").Append((int)Math.Round(Font.SizeInPoints*2)).Append(@"\cf257\highlight258 ");
+   Cell[] tail=normal==null&&history.Count>0?history.Last():null;
+   bool reuse=tail!=null&&tail==previousTail&&previousOffset>0&&previousOffset<=TextLength;
+   if(reuse)offset=previousOffset;
+   else if(normal==null)foreach(var r in history){
+    int len=LengthOf(r);RenderRow(o,r,len);offset+=len+1;o.Append(@"\highlight258\par ");
+   }
+   int boundary=offset;
+   int last=lines-1;
+   while(last>screen.y&&LengthOf(screen.rows[last])==0)last--;
+   for(int i=0;i<=last;i++){
+    var r=screen.rows[i];int len=LengthOf(r);
+    if(i==screen.y){caret=offset+screen.x;len=Math.Max(len,screen.x);}
+    RenderRow(o,r,len);offset+=len+1;
+    if(i<last)o.Append(@"\highlight258\par ");
+   }
+   SendMessage(Handle,11,IntPtr.Zero,IntPtr.Zero);
+   try{
+    string rendered=o.Append("}").ToString();
+    if(reuse){Select(boundary,TextLength-boundary);SelectedRtf=rendered;}
+    else Rtf=rendered;
+    previousTail=tail;previousOffset=boundary;
+    if(count>0||!follow){
+     start=Math.Min(start,TextLength);Select(start,Math.Min(count,TextLength-start));ScrollLines(first-FirstLine());
+    }else{
+     Select(Math.Min(caret,TextLength),0);
+     ScrollLines((normal==null?history.Count:0)-FirstLine());
+     if(showCursor)ScrollToCaret();
+     if(Visible&&ClientSize.Height>Font.Height){
+      int overflow=GetPositionFromCharIndex(SelectionStart).Y+Font.Height+2-ClientSize.Height;
+      if(overflow>0)ScrollLines(1+overflow/Font.Height);
+     }
+    }
+   }finally{SendMessage(Handle,11,(IntPtr)1,IntPtr.Zero);Invalidate();}
+  }finally{painting=false;}
  }
  public void Escrever(string str){
- var prontas=new StringBuilder();
- foreach(char ch in str){
- if(esc==1){esc=ch=='['?2:ch==']'?3:0;seq="";continue;}
- if(esc==2){if(ch>='@'&&ch<='~'){Csi(ch);esc=0;}else if(seq.Length<40)seq+=ch;continue;}
- if(esc==3){if(ch=='\a')esc=0;else if(ch=='\x1b')esc=1;continue;}
- if(ch=='\x1b'){esc=1;continue;}
- if(ch=='\r'){pos=0;continue;}
- if(ch=='\b'){pos=Math.Max(0,pos-1);continue;}
- if(ch=='\n'||linha.Length>24000){prontas.Append(linha).Append('\n');linha.Clear();pos=0;if(ch=='\n')continue;}
- if(ch=='\t'){pos=(pos/8+1)*8;continue;}
- if(ch<' ')continue;
- while(linha.Length<pos)linha.Append(' ');
- if(pos==linha.Length)linha.Append(ch);else linha[pos]=ch;pos++;
- }
- int inicioSelecao=SelectionStart,tamanhoSelecao=SelectionLength;
- baseLinha=Math.Min(baseLinha,TextLength);ReadOnly=false;try{Select(baseLinha,TextLength-baseLinha);SelectedText=prontas.ToString()+linha.ToString();
- if(TextLength>180000){Select(0,50000);SelectedText="";inicioSelecao-=50000;}
- baseLinha=Math.Max(0,TextLength-linha.Length);}finally{ReadOnly=true;}
- if(tamanhoSelecao>0&&inicioSelecao>=0&&inicioSelecao+tamanhoSelecao<=TextLength){Select(inicioSelecao,tamanhoSelecao);return;}
- Select(Math.Min(TextLength,baseLinha+pos),0);ScrollToCaret();
- }
 
+  if(cols==0)ResizeGrid(geometria>>16,geometria&65535);
+  foreach(char c in str)Feed(c);
+  PaintGrid();
+ }
  [DllImport("libssh2-1.dll",CallingConvention=CallingConvention.Cdecl)]static extern IntPtr libssh2_channel_direct_tcpip_ex(IntPtr s,string host,int port,string src,int srcPort);
- public static int Ponte(TabPage tab,Perfil via,string host,int port,int entrada,string dir){
+ internal static bool LoginValido(string login){
+  return !string.IsNullOrEmpty(login)&&Regex.IsMatch(login,@"\A[A-Za-z0-9_.][A-Za-z0-9_.-]{0,127}\z");
+ }
+ internal static string ConsultaLogin(string host){
+  if(string.IsNullOrEmpty(host)||!Regex.IsMatch(host,@"\A[A-Za-z0-9_:][A-Za-z0-9_.:-]{0,252}\z"))return null;
+  // O OpenSSH avalia Host/Match no próprio gateway e sai sem autenticar no destino.
+  return "LC_ALL=C ssh -G '"+host+"' 2>/dev/null | awk '$1==\"user\" && NF==2 {print $2;exit}'";
+ }
+ static string UsuarioDoGateway(IntPtr sessao,string host){
+  string cmd=ConsultaLogin(host);
+  if(cmd==null)return null;
+  IntPtr canal=Z,ptr=Z;
+  try{
+   libssh2_session_set_timeout(sessao,3500);
+   canal=libssh2_channel_open_ex(sessao,"session",7,32768,4096,Z,0);
+   if(canal==Z)return null;
+   ptr=Marshal.StringToHGlobalAnsi(cmd);
+   if(libssh2_channel_process_startup(canal,"exec",4,ptr,cmd.Length)!=0)return null;
+   var buf=new byte[256];var texto=new StringBuilder();
+   while(texto.Length<160){
+    long n=libssh2_channel_read_ex(canal,0,buf,buf.Length);
+    if(n<=0)break;
+    texto.Append(Encoding.ASCII.GetString(buf,0,(int)n));
+    if(texto.ToString().Contains("\n"))break;
+   }
+   string user=texto.ToString().Trim();
+   return LoginValido(user)?user:null;
+  }finally{
+   if(ptr!=Z)Marshal.FreeHGlobal(ptr);
+   if(canal!=Z)libssh2_channel_free(canal);
+   libssh2_session_set_timeout(sessao,15000);
+  }
+ }
+ public static int Ponte(Control tab,Perfil via,string host,int port,int entrada,string dir,Perfil destino=null){
  Preparar();
  var control=new Shell{Visible=false};tab.Controls.Add(control);var handle=control.Handle;
  var listener=new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback,entrada);
@@ -194,7 +1185,7 @@ class Shell:RichTextBox {
  try{
  var client=listener.AcceptTcpClient();
  System.Threading.Tasks.Task.Run(delegate{
- using(client){control.Rodar(via,dir,false,client,host,port);}
+ using(client){control.Rodar(via,dir,false,client,host,port,destino);}
  });
  }catch(Exception){break;}
  }
@@ -234,14 +1225,206 @@ class Shell:RichTextBox {
 
 
 
- void Log(string t){if(fim||IsDisposed||!IsHandleCreated)return;try{BeginInvoke((Action)delegate{if(!fim)Escrever(t);});}catch(InvalidOperationException){}}
+ // Remote Linux counters use a separate channel on the authenticated SSH session.
+ [DllImport("libssh2-1.dll",CallingConvention=CallingConvention.Cdecl)]
+ static extern int libssh2_session_last_errno(IntPtr session);
+ internal static readonly string SampleCommand=@"LC_ALL=C; export LC_ALL
+test -r /proc/stat && test -r /proc/net/dev || exit 1
+login=$(id -un 2>/dev/null || printf '?')
+parent=$PPID
+while :; do
+ host=$(hostname 2>/dev/null || uname -n)
+ who=$(ps -eo pid=,ppid=,tty=,pgid=,tpgid=,euser:64=,comm= 2>/dev/null | awk -v pp=""$parent"" -v self=""$$"" '
+ {par[$1]=$2;tty[$1]=$3;user[$1]=$6;fg[$1]=($4==$5);cmd[$1]=$7}
+ END{
+  for(i in par)if(par[i]==pp && i!=self && tty[i]!=""?""){base=i;count++}
+  if(count!=1)exit
+  best=-1
+  for(i in par){
+   if(!fg[i] || tty[i]==""?"" || cmd[i]!~/^(ba|da|z|k|tc|c|fi|a)?sh$|^(sudo|su|login|fish)$/)continue
+   j=i;d=0;while(j!=base && j in par && d<48){j=par[j];d++}
+   if(j==base && d>best){best=d;name=user[i]}
+  }
+  if(name!="""")print name;else print user[base]
+ }')
+ mem=$(free -k 2>/dev/null | awk '$1==""Mem:"" {m=$2;u=$3} $1==""Swap:"" {s=$2;v=$3} END{if(m>0 && u!="""")printf ""%.0f %.0f %.0f %.0f"",m,u,s,v;else print ""-1 -1 -1 -1""}')
+ disks=$(df -Pk / /u01 /u02 2>/dev/null | awk 'NF>=6 && $(NF-1) ~ /^[0-9]+%$/ {v[$NF]=$(NF-1)+0} END{print (""/"" in v?v[""/""]:-1),(""/u01"" in v?v[""/u01""]:-1),(""/u02"" in v?v[""/u02""]:-1)}')
+ awk -v mem=""$mem"" -v disks=""$disks"" -v usr=""${who:-$login}"" -v host=""$host"" '
+ BEGIN{split(mem,m);split(disks,d)}
+ FILENAME==""/proc/uptime"" {up=$1}
+ $1==""cpu"" {for(i=2;i<=9;i++)total+=$i;idle=$5+$6}
+ FILENAME==""/proc/net/dev"" && $1 ~ /:$/ && $1!=""lo:"" {rx+=$2;tx+=$10}
+ FILENAME==""/proc/loadavg"" {load=$1;split($4,tasks,""/"")}
+ END{if(total>0 && up>0)printf ""YM2 %.0f %.0f %.0f %s %s %s %.0f %.0f %s %s %.0f %.0f %.0f %s %s %s %s\n"",up*100,total,idle,m[1],m[2],d[1],rx,tx,m[3],m[4],load*100,tasks[1],tasks[2],d[2],d[3],usr,host}
+ ' /proc/uptime /proc/stat /proc/net/dev /proc/loadavg || exit
+ sleep 3 || exit
+done".Replace("\r","");
+ sealed class ServerBar : Control {
+  readonly ToolTip hint=new ToolTip{AutoPopDelay=20000,InitialDelay=220,ReshowDelay=90};
+  readonly Font symbols=new Font("Segoe MDL2 Assets",11);
+  readonly string endereco;
+  internal string server;
+  readonly string[] icons={"\uE9D9","\uE950","\uEDA2","\uE896","\uE898","\uE8AB","\uE9D2","\uE8FD","\uE823","\uE917","\uEDA2","\uEDA2"};
+  readonly string[] names={"CPU","RAM","Disco /","Entrada","Saída","Swap","Carga 1m","Tarefas","Ligado","Sessão","/u01","/u02"};
+  readonly string[] info={"CPU ocupada no intervalo","RAM usada / total de free, em GB (base 1024)","Ocupação da partição raiz","Recebido por segundo, exceto loopback","Enviado por segundo, exceto loopback","Swap usada / total em GB (base 1024)","Carga média do último minuto","Tarefas executáveis / total de tarefas","Tempo desde a inicialização do Linux","Tempo desta conexão SSH","Ocupação do volume /u01","Ocupação do volume /u02"};
+  internal string[] values;
+  internal int page;
+  int pages=1;
+  readonly List<Rectangle> areas=new List<Rectangle>();
+  readonly List<string> tips=new List<string>();
+  public ServerBar(string id){
+   endereco=server=id;Name="MonitorSSH";Dock=DockStyle.Bottom;DoubleBuffered=true;ResizeRedraw=true;
+   Font=new Font("Segoe UI",9);Height=Math.Max(32,Font.Height+12);
+   BackColor=Color.FromArgb(15,35,48);ForeColor=Color.FromArgb(224,239,247);
+   Text="Conectando…";AccessibleName="Monitor SSH • "+id;
+  }
+  protected override void Dispose(bool disposing){if(disposing){hint.Dispose();symbols.Dispose();}base.Dispose(disposing);}
+  protected override void OnTextChanged(EventArgs e){base.OnTextChanged(e);Invalidate();}
+  protected override void OnMouseMove(MouseEventArgs e){
+   base.OnMouseMove(e);string tip=server+" • "+endereco;
+   for(int i=0;i<areas.Count;i++)if(areas[i].Contains(e.Location))tip=tips[i];
+   if(hint.GetToolTip(this)!=tip)hint.SetToolTip(this,tip);
+   Cursor=pages>1&&e.X>=Width-52?Cursors.Hand:Cursors.Default;
+  }
+  internal void Next(int step){page=(page+pages+step)%pages;hint.Hide(this);Invalidate();}
+  protected override void OnMouseDown(MouseEventArgs e){
+   if(pages>1&&e.X>=Width-52&&e.Button==MouseButtons.Left)Next(e.X<Width-26?-1:1);
+   base.OnMouseDown(e);
+  }
+  void Draw(Graphics g,string title,Font font,Rectangle rect,Color color){
+   if(rect.Width>0)TextRenderer.DrawText(g,title,font,rect,color,TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPadding);
+  }
+  protected override void OnPaint(PaintEventArgs e){
+   var g=e.Graphics;areas.Clear();tips.Clear();
+   var cyan=Color.FromArgb(74,219,239);
+   int head=Math.Min(Math.Max(64,Width/3),Math.Min(350,TextRenderer.MeasureText(g,server,Font).Width+40));
+   g.DrawLine(Pens.DarkSlateGray,0,0,Width,0);
+   using(var brush=new SolidBrush(values==null?Color.Goldenrod:Color.MediumSpringGreen))g.FillEllipse(brush,8,Height/2-4,8,8);
+   Draw(g,server,Font,new Rectangle(23,0,head-29,Height),cyan);
+   if(values==null){pages=1;page=0;Draw(g,Text,Font,new Rectangle(head,0,Width-head,Height),ForeColor);return;}
+   int[] sizes=new int[names.Length];
+   for(int i=0;i<sizes.Length;i++)sizes[i]=TextRenderer.MeasureText(g,names[i]+" "+values[i],Font).Width+36;
+   int available=Math.Max(1,Width-head-(sizes.Sum()>Width-head?52:0));
+   var starts=new List<int>{0};int used=0;
+   int[] ordem={0,1,5,2,10,11,3,4,6,7,8,9};
+   for(int i=0;i<sizes.Length;i++){
+    if(used>0&&used+sizes[ordem[i]]>available){starts.Add(i);used=0;}
+    used+=sizes[ordem[i]];
+   }
+   pages=starts.Count;page=Math.Min(page,pages-1);starts.Add(sizes.Length);
+   int x=head;
+   for(int pos=starts[page];pos<starts[page+1];pos++){
+    int i=ordem[pos];
+    int w=Math.Min(available,sizes[i]);int percent;
+    Color tint=i==3?Color.MediumSpringGreen:i==4?Color.LightSkyBlue:cyan;
+    if(values[i].EndsWith("%")&&int.TryParse(values[i].TrimEnd('%'),out percent))
+     tint=percent>=90?Color.Salmon:percent>=75?Color.Gold:cyan;
+    g.DrawLine(Pens.DarkSlateGray,x,7,x,Height-7);
+    Draw(g,icons[i],symbols,new Rectangle(x+7,0,20,Height),tint);
+    Draw(g,names[i]+" "+values[i],Font,new Rectangle(x+29,0,w-30,Height),ForeColor);
+    areas.Add(new Rectangle(x,0,w,Height));tips.Add(server+" • "+info[i]+"  "+values[i]);x+=w;
+   }
+   if(pages>1){
+    Draw(g,"\uE76B",symbols,new Rectangle(Width-47,0,21,Height),cyan);
+    Draw(g,"\uE76C",symbols,new Rectangle(Width-21,0,21,Height),cyan);
+    areas.Add(new Rectangle(Width-52,0,52,Height));tips.Add("Indicadores "+(page+1)+" de "+pages+" • anterior / próximo");
+   }
+  }
+ }
+ ServerBar strip;
+ readonly Stopwatch duration=new Stopwatch();
+ long[] previous;
+ int received;
+ internal void AttachMonitor(Control tab,string id){
+  strip=new ServerBar(id);
+  tab.Controls.Add(strip);
+  var timer=new System.Windows.Forms.Timer{Interval=1000};
+  timer.Tick+=delegate{RefreshMonitor();};
+  Disposed+=delegate{timer.Dispose();};
+  timer.Start();
+ }
+ void RefreshMonitor(){
+  if(strip==null||strip.IsDisposed)return;
+  if(!conectado){
+   if(duration.IsRunning){strip.values=null;strip.Text="Sessão encerrada";strip.Invalidate();}return;
+  }
+  if(!duration.IsRunning){duration.Start();received=Environment.TickCount;strip.Text="Aguardando dados do servidor…";}
+  if(unchecked(Environment.TickCount-received)>12000){
+   if(strip.Text!="Métricas remotas indisponíveis")RegistroLocal.Anotar(RegistroLocal.Evento.MonitorIndisponivel);
+   strip.server=origemSalto;strip.values=null;strip.Text="Métricas remotas indisponíveis";strip.Invalidate();return;
+  }
+  if(strip.values!=null){strip.values[9]=duration.Elapsed.ToString(@"hh\:mm\:ss");strip.Invalidate();}
+ }
+ static string Rate(double value){
+  return value>=1024?(value/1024).ToString("0.#")+" MiB/s":value.ToString("0.#")+" KiB/s";
+ }
+ internal static string RamGB(long total,long usado){
+  if(total<=0||usado<0||usado>total)return "—";
+  var br=System.Globalization.CultureInfo.GetCultureInfo("pt-BR");
+  Func<long,string> gb=k=>k>0&&k<5243?"<0,01":(k/1048576.0).ToString("0.##",br);
+  return gb(usado)+" / "+gb(total)+" GB";
+ }
+ internal static string Identidade(string line){
+  var f=line.Split(' ');
+  if(f.Length!=18||f[0]!="YM2"||!Regex.IsMatch(f[16],@"\A[A-Za-z0-9_.\\@$-]{1,128}\z")||
+     !Regex.IsMatch(f[17],@"\A[A-Za-z0-9_.-]{1,255}\z"))return null;
+  return f[16]+"@"+f[17];
+ }
+ internal string[] Sample(string line){
+  string[] fields=line.Split(' ');
+  if(fields.Length!=18||fields[0]!="YM2")return null;
+  long[] a=new long[15];
+  for(int i=0;i<a.Length;i++)if(!long.TryParse(fields[i+1],out a[i])||a[i]<((i==3||i==4||i==5||i==8||i==9||i>=13)?-1:0))return null;
+  if(a[3]==0||a[4]>a[3]||a[2]>a[1]||a[5]>100||a[9]>a[8]||a[11]>a[12]||a[13]>100||a[14]>100)return null;
+  var p=previous;previous=a;
+  string cpu="…",down="…",up="…";
+  if(p!=null&&a[0]>p[0]&&a[1]>p[1]){
+   cpu=Math.Min(100,Math.Max(0,100-100.0*(a[2]-p[2])/(a[1]-p[1]))).ToString("0")+"%";
+   double dt=(a[0]-p[0])*10.24;
+   down=Rate(Math.Max(0,a[6]-p[6])/dt);up=Rate(Math.Max(0,a[7]-p[7])/dt);
+  }
+  return new[]{cpu,a[4]<0?"—":RamGB(a[3],a[4]),a[5]<0?"—":a[5]+"%",down,up,
+   a[8]==0?"0 / 0 GB":RamGB(a[8],a[9]),(a[10]/100.0).ToString("0.00"),
+   a[11]+"/"+a[12],a[0]/8640000+"d "+a[0]/360000%24+"h "+a[0]/6000%60+"m","00:00:00",a[13]<0?"—":a[13]+"%",a[14]<0?"—":a[14]+"%"};
+ }
+
+ int stage;
+ IntPtr monitorChannel,commandPtr;
+ byte[] metricsBuffer=new byte[1024];
+ StringBuilder metricsLine=new StringBuilder();
+ void PollMonitor(IntPtr session){
+  if(stage<0)return;
+  if(stage==0){
+   monitorChannel=libssh2_channel_open_ex(session,"session",7,32768,4096,Z,0);
+   if(monitorChannel==Z){if(libssh2_session_last_errno(session)!=-37)stage=-1;return;}
+   commandPtr=Marshal.StringToHGlobalAnsi(SampleCommand);stage=1;
+  }
+  if(stage==1){
+   int rc=libssh2_channel_process_startup(monitorChannel,"exec",4,commandPtr,SampleCommand.Length);
+   if(rc==-37)return;
+   Marshal.FreeHGlobal(commandPtr);commandPtr=Z;
+   if(rc!=0){stage=-1;return;}stage=2;
+  }
+  long n=libssh2_channel_read_ex(monitorChannel,0,metricsBuffer,metricsBuffer.Length);
+  if(n==-37)return;
+  if(n<=0){stage=-1;return;}
+  for(int i=0;i<n;i++){
+   char ch=(char)metricsBuffer[i];
+   if(ch=='\n'){
+    var linha=metricsLine.ToString();var result=Sample(linha);var identidade=Identidade(linha);metricsLine.Clear();
+    if(result!=null&&!fim&&IsHandleCreated)BeginInvoke((Action)delegate{if(fim||strip==null||strip.IsDisposed)return;received=Environment.TickCount;strip.server=identidade??origemSalto;strip.AccessibleName="Monitor SSH • "+strip.server;strip.values=result;strip.Invalidate();RefreshMonitor();});
+   }else if(metricsLine.Length<768&&ch!='\r')metricsLine.Append(ch);
+  }
+ }
+
+ void Log(string t){if(fim||IsDisposed||!IsHandleCreated)return;try{BeginInvoke((Action)delegate{if(!fim){Escrever(t);if(!conectado&&strip!=null)strip.Text="  SSH   •   Desconectado";}});}catch(InvalidOperationException){}}
  static void Ok(int code,string msg){if(code!=0)throw new Exception(msg+" ("+code+")");}
  public void Abrir(Perfil p,string dir,bool debug){
- CtrlH=p.CtrlH; Preparar();Medir();Focus();Escrever("Conectando a "+p.Host+"…\n");
+ loginSalto=p.Usuario;origemSalto=p.Host;CtrlH=p.CtrlH; Preparar();Medir();Focus();Escrever("Conectando a "+p.Host+"…\n");
  System.Threading.Tasks.Task.Run(()=>Rodar(p,dir,debug));
  }
- void Rodar(Perfil p,string dir,bool debug,System.Net.Sockets.TcpClient origem=null,string alvo=null,int porta=0){
- IntPtr s=Z,c=Z;
+ void Rodar(Perfil p,string dir,bool debug,System.Net.Sockets.TcpClient origem=null,string alvo=null,int porta=0,Perfil destino=null){
+ TelaX x11=null;string erroSSH=null;IntPtr s=Z,c=Z;
  using(var tcp=new System.Net.Sockets.TcpClient()){
  try{
  var ar=tcp.BeginConnect(p.Ponte>0?"127.0.0.1":p.Host,p.Ponte>0?p.Ponte:int.Parse(p.Porta),null,null);if(!ar.AsyncWaitHandle.WaitOne(12000))throw new Exception("Tempo de conexão esgotado.");tcp.EndConnect(ar);
@@ -252,28 +1435,30 @@ class Shell:RichTextBox {
  var addr=p.Host.ToLowerInvariant()+":"+p.Porta;
  Directory.CreateDirectory(dir);
  var path=Path.Combine(dir,BitConverter.ToString(SHA256.Create().ComputeHash(Encoding.UTF8.GetBytes(addr)))+".hostkey");
- if(File.Exists(path)){if(File.ReadAllText(path)!=hash)throw new Exception("Chave do servidor alterada. Conexão bloqueada. Confirme com o administrador.");}
- else{
- if(fim||!(bool)Invoke((Func<bool>)(()=>MessageBox.Show(this,"Confirme com o administrador a chave de "+addr+"\n"+hash+"\nConfiar nesta chave?","Primeiro acesso SSH",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)==DialogResult.Yes)))return;
- using(var f=new FileStream(path,FileMode.CreateNew,FileAccess.Write))using(var w=new StreamWriter(f))w.Write(hash);
- }
- if(fim)return;
- if(debug)Log("Servidor verificado. "+hash+"\n");
- string segredo=String.IsNullOrEmpty(p.Segredo)?null:p.Senha();
- if(segredo==null&&String.IsNullOrEmpty(p.Arquivo))segredo=(string)Invoke((Func<string>)(()=>Perguntar(p)));
- if(segredo==null&&String.IsNullOrEmpty(p.Arquivo))return;
- var u=Encoding.UTF8.GetBytes(p.Usuario);var pw=Encoding.UTF8.GetBytes((segredo??"")+"\0");
- try{
- if(String.IsNullOrEmpty(p.Arquivo))Ok(libssh2_userauth_password_ex(s,u,u.Length,pw,pw.Length-1,Z),"Senha recusada ou método indisponível");
- else Ok(libssh2_userauth_publickey_fromfile_ex(s,u,u.Length,Z,Encoding.UTF8.GetBytes(p.Arquivo+"\0"),pw),"Falha na autenticação por chave");
- }finally{Array.Clear(pw,0,pw.Length);}
- if(origem!=null){c=libssh2_channel_direct_tcpip_ex(s,alvo,porta,"127.0.0.1",((System.Net.IPEndPoint)origem.Client.RemoteEndPoint).Port);if(c==Z)throw new Exception("O gateway recusou o encaminhamento.");Repassar(s,c,origem);return;}
+ if(!AutenticarSSH(p,path,hash,debug,segredo=>{
+  var u=Encoding.UTF8.GetBytes(p.Usuario);
+  var pw=Encoding.UTF8.GetBytes((segredo??"")+"\0");
+  int rc;
+  try{
+   rc=!String.IsNullOrEmpty(p.Arquivo)?libssh2_userauth_publickey_fromfile_ex(s,u,u.Length,Z,Encoding.UTF8.GetBytes(p.Arquivo+"\0"),pw)
+    :libssh2_userauth_password_ex(s,u,u.Length,pw,pw.Length-1,Z);
+  }finally{Array.Clear(pw,0,pw.Length);}
+  return rc;
+ }))return;
+ if(origem!=null){
+ if(destino!=null&&destino.UsuarioImplicito)destino.Identificar(UsuarioDoGateway(s,alvo));
+ c=libssh2_channel_direct_tcpip_ex(s,alvo,porta,"127.0.0.1",((System.Net.IPEndPoint)origem.Client.RemoteEndPoint).Port);if(c==Z)throw new Exception("O gateway recusou o encaminhamento.");Repassar(s,c,origem);return;}
  c=libssh2_channel_open_ex(s,"session",7,2097152,32768,Z,0);if(c==Z)throw new Exception("Servidor não abriu o canal.");
- int aplicado=geometria,pendente=0;Ok(libssh2_channel_request_pty_ex(c,"xterm",5,Z,0,aplicado>>16,aplicado&65535,0,0),"Terminal indisponível");
+ int aplicado=geometria,pendente=0;Ok(libssh2_channel_request_pty_ex(c,"xterm-256color",14,Z,0,aplicado>>16,aplicado&65535,0,0),"Terminal indisponível");
+ if(p.X11){x11=new TelaX();x11.Iniciar(s,c);Log("\nX11 • encaminhamento autenticado solicitado.\n");}
  Ok(libssh2_channel_process_startup(c,"shell",5,Z,0),"Shell indisponível");
  libssh2_session_set_blocking(s,0);conectado=true;
+ FileUI(()=>StartFile("list",".",null));
  var buf=new byte[8192];var chars=new char[8194];var dec=Encoding.UTF8.GetDecoder();byte[] pend=null;
  while(!fim&&libssh2_channel_eof(c)==0){
+ if(x11!=null)x11.Bombear();
+ if(!p.DesativarMonitor&&stage>=0)try{PollMonitor(s);}catch(Exception){stage=-1;}
+ if(p.DesativarMonitor||stage<0||stage>=2)PumpFiles(s);
  if(pendente==0&&aplicado!=geometria&&unchecked(Environment.TickCount-mudou)>=140)pendente=geometria;
  if(pendente!=0){
  int rc=libssh2_channel_request_pty_size_ex(c,pendente>>16,pendente&65535,0,0);
@@ -284,16 +1469,91 @@ class Shell:RichTextBox {
  }
  long n=libssh2_channel_read_ex(c,0,buf,buf.Length);
  if(n>0)Log(new string(chars,0,dec.GetChars(buf,0,(int)n,chars,0)));else if(n<0&&n!=-37)throw new Exception("Conexão interrompida.");
- else System.Threading.Thread.Sleep(15);
+ else System.Threading.Thread.Sleep(steps!=null?3:15);
  }
- }catch(Exception ex){if(!fim){if(origem==null)Log("\n"+ex.Message+"\n");else try{BeginInvoke((Action)delegate{if(!fim)MessageBox.Show("Túnel SSH • "+ex.Message);});}catch(InvalidOperationException){}}}
- finally{conectado=false;tcp.Close();if(s!=Z){if(c!=Z)libssh2_channel_free(c);libssh2_session_free(s);}if(!fim)Log("\nSessão encerrada.\n");}
+ }catch(Exception ex){if(!fim){if(origem==null){erroSSH=ex.Message;Log("\n"+ex.Message+"\n");}else try{BeginInvoke((Action)delegate{if(!fim)MessageBox.Show("Túnel SSH • "+ex.Message);});}catch(InvalidOperationException){}}}
+ finally{conectado=false;if(commandPtr!=Z)Marshal.FreeHGlobal(commandPtr);tcp.Close();EndFiles();if(monitorChannel!=Z)libssh2_channel_free(monitorChannel);if(s!=Z){if(c!=Z)libssh2_channel_free(c);libssh2_session_free(s);}if(x11!=null)x11.Dispose();if(!fim){Log("\nSessão encerrada.\n");if(origem==null&&IsHandleCreated)try{BeginInvoke((Action)delegate{if(!fim&&FimSSH!=null)FimSSH(erroSSH);});}catch(InvalidOperationException){}}}
  }}
- string Perguntar(Perfil p){
- using(var f=new Form{Text="Senha de "+p.Usuario+"@"+p.Host,ClientSize=new Size(390,110),StartPosition=FormStartPosition.CenterParent}){
- var t=new TextBox{Left=15,Top=15,Width=355,UseSystemPasswordChar=true};f.Controls.Add(t);
- var b=new Button{Text="Conectar",Left=250,Top=55,Width=120,DialogResult=DialogResult.OK};f.Controls.Add(b);f.AcceptButton=b;
- Noite.Aplicar(f); return f.ShowDialog(this)==DialogResult.OK?t.Text:null;}
+ internal bool AutenticarSSH(Perfil p,string path,string hash,bool debug,Func<string,int> autenticar){
+ var addr=p.Host+":"+p.Porta;
+ bool nova=!File.Exists(path);
+ if(!nova&&File.ReadAllText(path)!=hash){
+  RegistroLocal.Anotar(RegistroLocal.Evento.ChaveDivergente);
+  throw new Exception("Chave do servidor alterada. Conexão bloqueada. Confirme com o administrador.");
+ }
+ if(fim)return false;
+ bool porChave=!String.IsNullOrEmpty(p.Arquivo);
+ bool guardar=false;
+ string segredo=String.IsNullOrEmpty(p.Segredo)?null:p.Senha();
+ if(!nova&&!porChave&&segredo==null&&p.RaizSSH!=null&&p.ConsultarSalto!=null)
+  segredo=(string)Invoke((Func<string>)(()=>p.ConsultarSalto(p,hash)));
+ bool automatica=segredo!=null;
+ if(!porChave&&segredo==null){
+  var resposta=(RespostaSSH)Invoke((Func<RespostaSSH>)(()=>Perguntar(p,nova?hash:null,false)));
+  if(resposta==null||fim)return false;
+  guardar=resposta.Salvar;segredo=resposta.Valor;
+ }else if(nova){
+  if(!(bool)Invoke((Func<bool>)(()=>MessageBox.Show(this,"Confira a chave de "+addr+" com o administrador.\n"+hash+"\nConfiar nesta chave?","Primeiro acesso SSH",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)==DialogResult.Yes)))return false;
+ }
+ if(nova){
+  using(var f=new FileStream(path,FileMode.CreateNew,FileAccess.Write))using(var w=new StreamWriter(f))w.Write(hash);
+ }
+ if(fim)return false;
+ if(debug)Log("Servidor verificado. "+hash+"\n");
+ for(;;){
+  int rc=autenticar(segredo);
+  if(rc==0)break;
+  if(!automatica||porChave||rc!=-18)Ok(rc,porChave?"Falha na autenticação por chave":"Senha recusada ou método indisponível");
+  automatica=false;
+  var outra=(RespostaSSH)Invoke((Func<RespostaSSH>)(()=>Perguntar(p,null,true)));
+  if(outra==null||fim)return false;
+  guardar=outra.Salvar;segredo=outra.Valor;
+ }
+ if(!porChave&&!fim){
+  // A cópia em memória é exclusiva da conexão, para reutilização pelo túnel.
+  p.Guardar(segredo);
+  if(p.AoIdentificar!=null&&!fim)Invoke((Action)delegate{p.AoIdentificar(p.Usuario);});
+  if(guardar&&p.PersistirSalto!=null)try{
+   Invoke((Action)delegate{p.PersistirSalto(p,hash,segredo);});
+  }catch(Exception){Log("\nConexão autenticada. Não foi possível salvar a senha no cofre.\n");}
+ }
+ segredo=null;
+ return true;
+ }
+ sealed class RespostaSSH{internal string Valor;internal bool Salvar;}
+ RespostaSSH Perguntar(Perfil p,string fingerprint,bool recusada){
+  bool primeira=fingerprint!=null;
+  using(var f=new Form{Text="Autenticação SSH",ClientSize=new Size(540,primeira?306:210),
+    StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MinimizeBox=false,MaximizeBox=false}){
+   var label=UI.TextoEm(f,(p.UsuarioImplicito?"":p.Usuario+"@")+p.Host+"  ·  "+p.Porta,16,10,508,27,true);label.AutoEllipsis=true;
+   TextBox login=null;
+   if(p.UsuarioImplicito){
+    label.Width=234;
+    UI.TextoEm(f,"Usuário",254,10,65,26);
+    login=UI.CampoEm(f,"Usuário SSH",321,9,203,p.Usuario);login.MaxLength=128;
+   }
+   UI.TextoEm(f,recusada?"Senha recusada. Informe a nova senha.":"Senha",16,42,508,22);
+   var campo=UI.CampoEm(f,"Senha SSH",16,66,508);campo.UseSystemPasswordChar=true;
+   var salvar=UI.Check(f,"Salvar senha no cofre para esta conexão SSH",16,103,510,false);salvar.Name="SalvarSenhaSSH";
+   salvar.Enabled=p.PersistirSalto!=null;
+   if(!salvar.Enabled)salvar.Visible=false;
+   var confiar=UI.Check(f,"Conferi a chave do servidor e confio neste destino",16,199,510,false);
+   confiar.Visible=primeira;
+   if(primeira){
+    UI.TextoEm(f,"Primeira conexão. Confira a impressão digital com o administrador.",16,136,510,24);
+    var fp=UI.CampoEm(f,"Chave do servidor",16,164,508,fingerprint);fp.ReadOnly=true;fp.Font=UI.Fonte(13);
+   }
+   int y=f.ClientSize.Height-53;
+   var cancelar=UI.Btn(f,"Cancelar",263,y,120,34,()=>f.DialogResult=DialogResult.Cancel);
+   var ok=UI.Btn(f,"Conectar",395,y,129,34,()=>f.DialogResult=DialogResult.OK,true);
+   Action habilitar=()=>ok.Enabled=campo.TextLength>0&&(login==null||LoginValido(login.Text.Trim()))&&(!primeira||confiar.Checked);
+   if(login!=null)login.TextChanged+=delegate{habilitar();};
+   campo.TextChanged+=delegate{habilitar();};confiar.CheckedChanged+=delegate{habilitar();};habilitar();
+   f.AcceptButton=ok;f.CancelButton=cancelar;Noite.Aplicar(f);f.Shown+=delegate{campo.Focus();};
+   if(f.ShowDialog(this)!=DialogResult.OK)return null;
+   if(login!=null)p.Identificar(login.Text.Trim());
+   return new RespostaSSH{Valor=campo.Text,Salvar=salvar.Enabled&&salvar.Checked};
+  }
  }
 }
 
@@ -308,9 +1568,48 @@ static class Noite{
  }
  }
 }
+public sealed class SenhaSalto{
+ public string Rota,Servidor,Segredo,Padrao,Login;
+}
 public class Perfil {
+ public List<SenhaSalto> Saltos=new List<SenhaSalto>();
+ [XmlIgnore] public string RotaSSH,RaizSSH;
+ [XmlIgnore] public bool UsuarioImplicito;
+ [XmlIgnore] internal Action<string> AoIdentificar;
+ internal void Identificar(string usuario){
+  if(!UsuarioImplicito||!Shell.LoginValido(usuario))return;
+  Usuario=usuario;Nome=usuario+"@"+Host;
+ }
+
+ [XmlIgnore] internal Perfil EntradaRota;
+ [XmlIgnore] internal Func<Perfil,string,string> ConsultarSalto;
+ [XmlIgnore] internal Action<Perfil,string,string> PersistirSalto;
+ internal string ChaveRota(){return (RotaSSH??"")+"\n"+Usuario+"@"+Host.ToLowerInvariant()+":"+Porta;}
+ internal string DestinoImplicito(){return (RotaSSH??"")+"\n"+Host.ToLowerInvariant()+":"+Porta;}
+ internal static string LerSalto(Perfil raiz,Perfil alvo,string hash){
+  if(alvo.UsuarioImplicito){
+   var salvo=raiz.Saltos.FirstOrDefault(x=>x.Padrao==alvo.DestinoImplicito()&&x.Servidor==hash);
+   if(salvo!=null)alvo.Identificar(salvo.Login);
+  }
+  var rota=alvo.ChaveRota();
+  var item=raiz.Saltos.FirstOrDefault(x=>x.Rota==rota&&x.Servidor==hash);
+  if(item==null)return null;
+  var dados=ProtectedData.Unprotect(Convert.FromBase64String(item.Segredo),Encoding.UTF8.GetBytes(rota+"\n"+hash),DataProtectionScope.CurrentUser);
+  try{return Encoding.UTF8.GetString(dados);}finally{Array.Clear(dados,0,dados.Length);}
+ }
+ internal void Memorizar(Perfil alvo,string hash,string valor){
+  var rota=alvo.ChaveRota();var dados=Encoding.UTF8.GetBytes(valor);
+  try{
+   var segredo=ProtectedData.Protect(dados,Encoding.UTF8.GetBytes(rota+"\n"+hash),DataProtectionScope.CurrentUser);
+   Saltos.RemoveAll(x=>x.Rota==rota);
+   var padrao=alvo.UsuarioImplicito?alvo.DestinoImplicito():null;
+   if(padrao!=null)foreach(var item in Saltos.Where(x=>x.Padrao==padrao)){item.Padrao=null;item.Login=null;}
+   Saltos.Add(new SenhaSalto{Rota=rota,Servidor=hash,Segredo=Convert.ToBase64String(segredo),Padrao=padrao,Login=padrao==null?null:alvo.Usuario});
+  }finally{Array.Clear(dados,0,dados.Length);}
+ }
+
  public string Id=Guid.NewGuid().ToString("N"),Via,Escuta,Alvo,PortaAlvo;
- public bool Local,CtrlH;
+ public bool Local,CtrlH,DesativarMonitor,DesativarArquivos,X11;
  public bool TamanhoFixo,Reconectar,CopiarRdp,ImprimirRdp;
  public int Resolucao;
  [XmlIgnore]public bool Temporaria;
@@ -320,7 +1619,7 @@ public class Perfil {
  if(Outras!=null)foreach(var regra in Outras)yield return regra;
  }
  [XmlIgnore]public int Ponte;
- public Perfil Copia(){var c=(Perfil)MemberwiseClone();c.Outras=Outras==null?new List<Regra>():Outras.Select(r=>new Regra(r.Escuta,r.Alvo,r.Porta)).ToList();return c;}
+ public Perfil Copia(){var c=(Perfil)MemberwiseClone();c.Saltos=Saltos.ToList();c.Outras=Outras==null?new List<Regra>():Outras.Select(r=>new Regra(r.Escuta,r.Alvo,r.Porta)).ToList();return c;}
  public void Conferir(){
  var usadas=new HashSet<string>();
  foreach(var r in ListaRegras()){
@@ -380,7 +1679,7 @@ public class Perfil {
  string h=Server(Host),p=Port(Porta),sys=Environment.SystemDirectory;
  bool ftp=Tipo=="SFTP";
  string args=(ftp?"-P ":"-p ")+p+" ";
- args+="-o ConnectTimeout=15 -o ServerAliveInterval=30 ";
+ args+="-o StrictHostKeyChecking=ask -o ConnectTimeout=15 -o ServerAliveInterval=30 ";
  if(!String.IsNullOrWhiteSpace(Arquivo)){
  args+="-o IdentitiesOnly=yes -i \""+Arquivo+"\" ";
  }
@@ -393,8 +1692,48 @@ public class Perfil {
  }
 }
 
+internal static class RegistroLocal {
+ internal enum Evento { ChaveDivergente, PerfisGravados, MonitorIndisponivel, AtualizacaoRejeitada, AtualizacaoAplicada }
+ static readonly object trava=new object();
+ internal static void Anotar(Evento evento){
+  try{lock(trava){
+   string pasta=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Yumoba","v6-testes");
+   Directory.CreateDirectory(pasta);
+   var log=Path.Combine(pasta,"eventos.log");
+   if(File.Exists(log)&&new FileInfo(log).Length>=131072){
+    if(File.Exists(log+".1"))File.Delete(log+".1");
+    File.Move(log,log+".1");
+   }
+   File.AppendAllText(log,DateTime.UtcNow.ToString("o")+" "+evento+Environment.NewLine);
+  }}catch(IOException){}catch(UnauthorizedAccessException){}catch(System.Security.SecurityException){}
+ }
+}
 public static class Importacao {
- public static string Local {get{return Path.Combine(Path.GetTempPath(),"Yumoba-privado","migracao-v5.dpapi");}}
+ internal static IEnumerable<string> Linhas(string path,Encoding enc){
+  using(var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read)){
+   if(input.Length>32L*1024*1024)throw new InvalidDataException("Arquivo INI acima de 32 MiB.");
+   using(var reader=new StreamReader(input,enc,true)){
+    var sb=new StringBuilder();
+    int ch;
+    while((ch=reader.Read())>=0){
+     if(ch=='\n'||ch=='\r'){
+      if(sb.Length>0){yield return sb.ToString();sb.Clear();}
+     }else{
+      if(ch==0||sb.Length>=16384)throw new InvalidDataException("Linha INI inválida ou maior que 16.384 caracteres.");
+      sb.Append((char)ch);
+     }
+    }
+    if(sb.Length>0)yield return sb.ToString();
+   }
+  }
+ }
+ internal static void ConferirEntrada(Perfil p,int qtd){
+  if(qtd>=5000)throw new InvalidDataException("O limite é de 5.000 sessões por arquivo.");
+  foreach(var campo in new[]{p.Nome,p.Host,p.Usuario,p.Grupo,p.Porta})
+   if(campo!=null&&(campo.Length>512||campo.Any(char.IsControl)))throw new InvalidDataException("Campo inválido ou longo demais no arquivo de sessões.");
+ }
+
+ public static string Local {get{return Path.Combine(Path.GetTempPath(),"Yumoba-privado","migracao-v6.dpapi");}}
  static readonly byte[] finalidade=Encoding.UTF8.GetBytes("Yumoba/Importacao/1");
  static string GitBash(){
  foreach(string raiz in new[]{Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs"),Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)}){
@@ -404,9 +1743,7 @@ public static class Importacao {
  }
  public static List<Perfil> LerIni(string arquivo,out int ignoradas){
  var itens=new List<Perfil>();ignoradas=0;bool ativo=false;string pasta="MobaXterm";
- if(new FileInfo(arquivo).Length>32*1024*1024)throw new IOException("Arquivo INI acima de 32 MB.");
- using(var reader=new StreamReader(arquivo,Encoding.UTF8,true)){
- string linha;while((linha=reader.ReadLine())!=null){
+ foreach(var linha in Linhas(arquivo,Encoding.UTF8)){
  if(linha.StartsWith("[")){ativo=Regex.IsMatch(linha,@"^\[Bookmarks\d*\]$",RegexOptions.IgnoreCase);pasta="MobaXterm";continue;}
  if(!ativo)continue;
  if(linha.StartsWith("SubRep=",StringComparison.OrdinalIgnoreCase)){
@@ -423,8 +1760,9 @@ public static class Importacao {
  }else if(campos.Length>=2&&campos[0]=="10"&&campos[1].EndsWith("Bash",StringComparison.OrdinalIgnoreCase)){
  p.Tipo="Externo";p.Arquivo=GitBash();if(p.Arquivo==null){ignoradas++;continue;}
  }else{ignoradas++;continue;}
+ ConferirEntrada(p,itens.Count);
  try{p.Validar();itens.Add(p);}catch(Exception){ignoradas++;}
- }}
+ }
  return itens;
  }
  public static List<Perfil> Mesclar(List<Perfil> atuais,List<Perfil> novos){
@@ -454,7 +1792,7 @@ public static class Importacao {
  using(var ms=new MemoryStream(abertos)){
  var lista=Repositorio.Ler(ms);
  foreach(var p in lista){
- if(!string.IsNullOrEmpty(p.Segredo)||!String.IsNullOrEmpty(p.Via)||p.Local||p.ListaRegras().Any()||
+ if(p.Saltos.Count!=0||!string.IsNullOrEmpty(p.Segredo)||!String.IsNullOrEmpty(p.Via)||p.Local||p.ListaRegras().Any()||
  (p.Tipo=="Externo"?!String.Equals(p.Arquivo,GitBash(),StringComparison.OrdinalIgnoreCase):((p.Tipo!="SSH"&&p.Tipo!="RDP")||!String.IsNullOrEmpty(p.Arquivo))))throw new InvalidDataException("Lote de importação inválido.");
  p.Validar();
  }return lista;
@@ -523,12 +1861,23 @@ public static class Repositorio {
  finally{Array.Clear(teste,0,teste.Length);}
  return b;
  }
+ static void PreservarHistorico(string path){
+ var bak=path+".bak";if(!File.Exists(bak))return;
+ var b=Bytes(bak);byte[] dados=null;
+ try{dados=Abrir(b,chave);Validar(dados);
+ var destino=path+".history."+DateTime.UtcNow.ToString("yyyyMMddHHmmssfffffff",System.Globalization.CultureInfo.InvariantCulture)+".bak";
+ Trocar(destino,b);
+ var historicos=Directory.GetFiles(Path.GetDirectoryName(path),Path.GetFileName(path)+".history.*.bak").OrderByDescending(File.GetLastWriteTimeUtc).ToList();
+ foreach(var antigo in historicos.Skip(10))File.Delete(antigo);
+ }finally{Array.Clear(b,0,b.Length);if(dados!=null)Array.Clear(dados,0,dados.Length);}
+ }
  public static void Gravar(string path,List<Perfil> novos){
  byte[] plano;
  using(var ms=new MemoryStream()){xml.Serialize(ms,novos);plano=ms.ToArray();Array.Clear(ms.GetBuffer(),0,(int)ms.Length);}
  try{
  var b=Empacotar(plano,chave,sal);
  if(File.Exists(path)){
+ PreservarHistorico(path);
  var anterior=Bytes(path);var dados=Abrir(anterior,chave);
  try{Validar(dados);}finally{Array.Clear(dados,0,dados.Length);}
  Trocar(path+".bak",anterior);
@@ -619,7 +1968,7 @@ public static class Repositorio {
  internal static byte[] ExportarPerfis(List<Perfil> itens,string frase){
  var lista=itens.Where(x=>x.Tipo!="Externo").Select(x=>x.Copia()).ToList();
  if(lista.Count==0)throw new InvalidOperationException("Não há perfis exportáveis.");
- foreach(var p in lista){p.Segredo=null;p.Arquivo=null;p.CopiarRdp=false;p.ImprimirRdp=false;}
+ foreach(var p in lista){p.Segredo=null;p.Saltos.Clear();p.Arquivo=null;p.CopiarRdp=false;p.ImprimirRdp=false;}
  using(var ms=new MemoryStream()){
  try{xml.Serialize(ms,lista);var b=ms.ToArray();try{return Transferir(b,frase,true);}finally{Array.Clear(b,0,b.Length);}}
  finally{Array.Clear(ms.GetBuffer(),0,(int)ms.Length);}
@@ -630,7 +1979,7 @@ public static class Repositorio {
  var lista=Validar(plano);
  var mapa=new Dictionary<string,string>();
  foreach(var p in lista){
- if(p==null||String.IsNullOrEmpty(p.Id)||mapa.ContainsKey(p.Id)||p.Tipo=="Externo"||!string.IsNullOrEmpty(p.Arquivo)||!string.IsNullOrEmpty(p.Segredo))throw new InvalidDataException("Perfil não permitido.");
+ if(p==null||p.Saltos.Count!=0||String.IsNullOrEmpty(p.Id)||mapa.ContainsKey(p.Id)||p.Tipo=="Externo"||!string.IsNullOrEmpty(p.Arquivo)||!string.IsNullOrEmpty(p.Segredo))throw new InvalidDataException("Perfil não permitido.");
  p.CopiarRdp=false;p.ImprimirRdp=false;p.Validar();p.Conferir();
  mapa.Add(p.Id,Guid.NewGuid().ToString("N"));
  }
@@ -681,13 +2030,134 @@ public static class Repositorio {
 }
 
 
+// Uma camada tem seu próprio shell, monitor, navegador e encaminhamento.
+internal sealed class CamadasSSH {
+ readonly TabPage tab;
+ readonly Action estado;
+ readonly string dir;
+ readonly bool debug;
+ readonly List<Nivel> pilha=new List<Nivel>();
+ sealed class Nivel {
+  internal Panel painel;
+  internal Shell terminal;
+  internal Perfil perfil;
+  internal string titulo;
+  internal object contexto;
+  internal bool encerrou;
+ }
+ internal CamadasSSH(TabPage pagina,string pasta,bool log,Action atualizar){
+  tab=pagina;dir=pasta;debug=log;estado=atualizar;
+ }
+ internal static Shell Ativo(TabPage t){
+  if(t==null||t.IsDisposed)return null;
+  var painel=t.Controls["SessaoSSH"] as Panel;
+  return painel==null?null:painel.Controls["TerminalSSH"] as Shell;
+ }
+ internal Action<Shell,Perfil,Perfil,Panel> Teste {get;set;}
+ internal void Entrar(Perfil p){
+  if(tab.IsDisposed)return;
+  var anterior=pilha.LastOrDefault();
+  if(p.X11&&MessageBox.Show(tab,"Permitir que aplicativos de "+p.Host+" usem o servidor X local? Um servidor remoto não confiável pode acessar janelas e entradas desse display. Use um display isolado.","X11 • confirmar destino",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)throw new InvalidOperationException("Conexão com X11 cancelada.");
+  if(pilha.Count>=8)throw new InvalidOperationException("Limite de oito níveis de SSH por aba.");
+  p=p.Copia();
+  p.Validar();
+  if(anterior!=null){
+   p.Via=anterior.perfil.Id;
+   p.RaizSSH=anterior.perfil.RaizSSH??anterior.perfil.Id;
+   p.RotaSSH=anterior.perfil.ChaveRota();
+   p.ConsultarSalto=anterior.perfil.ConsultarSalto;
+   p.PersistirSalto=anterior.perfil.PersistirSalto;
+   p.CtrlH=anterior.perfil.CtrlH;
+   p.DesativarMonitor=anterior.perfil.DesativarMonitor;
+   p.DesativarArquivos=anterior.perfil.DesativarArquivos;
+  }
+  if(anterior!=null)p.EntradaRota=pilha[0].perfil;
+  var n=new Nivel{perfil=p,painel=new Panel{Dock=DockStyle.Fill},terminal=new Shell{Name="TerminalSSH"}};
+  string id=p.Host+(p.Porta=="22"?"":":"+p.Porta);
+  n.titulo=anterior==null?tab.Text:"SSH · "+id+" via "+anterior.perfil.Host;
+  n.contexto=anterior==null?tab.Tag:new Perfil{Tipo="SSH",Nome=p.Nome,Host=p.Host,Usuario=p.Usuario,Porta=p.Porta,Via=p.Via,Temporaria=true};
+  n.terminal.Salto=dest=>{if(pilha.LastOrDefault()==n&&!n.encerrou)Entrar(dest);};
+  n.terminal.FimSSH=erro=>{
+   if(tab.IsDisposed||!pilha.Contains(n))return;
+   n.encerrou=true;
+   if(n==pilha.Last()&&pilha.Count>1){
+    Voltar();
+    if(erro!=null&&!tab.IsDisposed)MessageBox.Show(tab,"Não foi possível manter a conexão com "+id+".\n"+erro,"SSH • retorno à conexão anterior");
+   }
+  };
+  pilha.Add(n);
+  try{
+   if(anterior!=null){anterior.painel.Name="EmEspera";anterior.painel.Visible=false;}
+   n.painel.Name="SessaoSSH";tab.Controls.Add(n.painel);n.painel.BringToFront();
+   n.painel.Controls.Add(n.terminal);
+   if(!p.DesativarArquivos)n.terminal.AttachFiles(n.painel,id);
+   if(!p.DesativarMonitor)n.terminal.AttachMonitor(n.painel,id);
+   if(anterior!=null){
+    var voltar=new Button{Text="‹  Voltar a "+anterior.perfil.Host+"      |      "+p.Usuario+"@"+id,
+     Dock=DockStyle.Top,Height=28,FlatStyle=FlatStyle.Flat,BackColor=Color.FromArgb(16,53,68),ForeColor=Color.White,TextAlign=ContentAlignment.MiddleLeft};
+    voltar.Click+=delegate{if(pilha.LastOrDefault()==n&&MessageBox.Show(tab,"Encerrar a conexão com "+id+" e voltar ao servidor anterior?","SSH",MessageBoxButtons.YesNo)==DialogResult.Yes&&pilha.LastOrDefault()==n)Voltar();};
+    n.painel.Controls.Add(voltar);
+    p.AoIdentificar=usuario=>{
+     if(tab.IsDisposed||n.painel.IsDisposed)return;
+     ((Perfil)n.contexto).Usuario=usuario;((Perfil)n.contexto).Nome=usuario+"@"+p.Host;
+     n.terminal.LoginAtual(usuario);
+     voltar.Text="‹  Voltar a "+anterior.perfil.Host+"      |      "+usuario+"@"+id;
+     estado();
+    };
+   }
+   tab.Text=n.titulo;tab.Tag=n.contexto;estado();
+   if(Teste!=null)Teste(n.terminal,p,anterior==null?null:anterior.perfil,n.painel);
+   else{
+    if(anterior!=null)p.Ponte=Shell.Ponte(n.painel,anterior.perfil.Copia(),p.Host,int.Parse(p.Porta),0,dir,p);
+    n.terminal.Abrir(p,dir,debug);
+   }
+  }catch{if(anterior!=null&&pilha.LastOrDefault()==n)Voltar();throw;}
+ }
+ void Voltar(){
+  if(tab.IsDisposed||pilha.Count<2)return;
+  Nivel n;
+  do{
+   var antigo=pilha.Last();pilha.RemoveAt(pilha.Count-1);
+   antigo.terminal.FimSSH=null;antigo.painel.Dispose();
+   n=pilha.Last();
+  }while(n.encerrou&&pilha.Count>1);
+  n.painel.Name="SessaoSSH";n.painel.Visible=true;n.painel.BringToFront();
+  tab.Text=n.titulo;tab.Tag=n.contexto;
+  n.terminal.ReativarAba();if(tab.Visible)n.terminal.Focus();estado();
+ }
+}
+
+internal static class Grupos{
+ internal static string Limpar(string nome){
+  string v=(nome??"").Trim();
+  return String.Equals(v,"Windows",StringComparison.OrdinalIgnoreCase)?"Windows":v;
+ }
+ internal static string[] Nomes(IEnumerable<Perfil> perfis){
+  return perfis.Select(q=>Limpar(q.Grupo)).Where(x=>x!="").Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x=>x,StringComparer.CurrentCultureIgnoreCase).ToArray();
+ }
+ internal static string Nome(string valor,IEnumerable<Perfil> perfis){
+  var v=Limpar(valor);return Nomes(perfis).FirstOrDefault(x=>String.Equals(v,x,StringComparison.OrdinalIgnoreCase))??v;
+ }
+ internal static void Normalizar(List<Perfil> perfis){
+  var mapa=Nomes(perfis).ToDictionary(x=>x,x=>x,StringComparer.OrdinalIgnoreCase);
+  foreach(var p in perfis){var chave=Limpar(p.Grupo);p.Grupo=chave==""?"":mapa[chave];}
+ }
+ internal static List<Perfil> Organizar(List<Perfil> originais,string anterior,string novo,HashSet<string> ids){
+  var lista=originais.Select(x=>x.Copia()).ToList();novo=Limpar(novo);
+  foreach(var p in lista){
+   if(ids.Contains(p.Id))p.Grupo=novo;
+   else if(anterior!=""&&String.Equals(Limpar(p.Grupo),anterior,StringComparison.OrdinalIgnoreCase))p.Grupo="";
+  }
+  Normalizar(lista);return lista;
+ }
+}
 class Painel:Form{
- static string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Yumoba","v5");
+ static string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Yumoba","v6-testes");
  static string db=Path.Combine(dir,"perfis.xml");
 
  static List<Perfil> Ler(){return Repositorio.LerArquivo(db);}
  List<Perfil> dados=new List<Perfil>();
- void Salvar(List<Perfil> novos){Repositorio.Gravar(db,novos);dados=novos;Mostrar();}
+ void Salvar(List<Perfil> novos){Grupos.Normalizar(novos);Repositorio.Gravar(db,novos);RegistroLocal.Anotar(RegistroLocal.Evento.PerfisGravados);dados=novos;Mostrar();}
  void ImportarManual(){
  using(var abrir=new OpenFileDialog{Title="Importar sessões sem senhas",Filter="Configuração do MobaXterm|*.ini",FileName="MobaXterm.ini"}){
  if(abrir.ShowDialog(this)!=DialogResult.OK)return;
@@ -730,6 +2200,22 @@ class Painel:Form{
  int primeiro;
  List<string> recentes=new List<string>();
  string favoritos{get{return Path.Combine(dir,"recentes.txt");}}
+ TabPage AbaAberta(string id){
+  if(String.IsNullOrEmpty(id))return null;
+  foreach(TabPage t in abas.TabPages){var p=t.Tag as Perfil;if(p!=null&&p.Id==id)return t;}
+  foreach(TabPage t in secundaria.TabPages){var p=t.Tag as Perfil;if(p!=null&&p.Id==id)return t;}
+  return null;
+ }
+ void FocarPerfil(Perfil p){
+  var tab=p==null?null:AbaAberta(p.Id);
+  if(tab==null){Marcar(false);abas.SelectedTab=inicio;return;}
+  if(tab==fixada){secundaria.SelectedTab=tab;Marcar(true);}
+  else{abas.SelectedTab=tab;Marcar(false);}
+ }
+ void AtualizarIndicadores(){
+  foreach(var node in indice.Values){var p=node.Tag as Perfil;if(p==null)continue;
+   string key=p.Tipo+(AbaAberta(p.Id)!=null?"Aberta":"");node.ImageKey=key;node.SelectedImageKey=key;}
+ }
  void Historico(Perfil p){
  if(!dados.Any(a=>a.Id==p.Id))return;
  recentes.Remove(p.Id);recentes.Insert(0,p.Id);recentes=recentes.Take(9).ToList();
@@ -765,7 +2251,7 @@ class Painel:Form{
  AtualizarHome();Estado();
  }
  void Estado(){
- var p=Contexto();status.Text="  "+(p==null?"Yumoba  •  v5.8":p.Tipo+"     "+p.Nome+"     "+p.Host+(String.IsNullOrEmpty(p.Porta)?"":"  ·  "+p.Porta)+(String.IsNullOrEmpty(p.Via)?"":"     via gateway SSH"))+"      |      "+Math.Max(0,abas.TabPages.Count-1+(fixada==null?0:1))+" abas abertas";
+ var p=Contexto();status.Text="  "+(p==null?"Yumoba  •  v6.13 de testes":p.Tipo+"     "+p.Nome+"     "+p.Host+(String.IsNullOrEmpty(p.Porta)?"":"  ·  "+p.Porta)+(String.IsNullOrEmpty(p.Via)?"":"     via gateway SSH"))+"      |      "+Math.Max(0,abas.TabPages.Count-1+(fixada==null?0:1))+" abas abertas";
  }
  void AtualizarHome(){
  if(atalhos==null)return;
@@ -824,7 +2310,6 @@ class Painel:Form{
  Salvar(atual);
  };
  if(ed.ShowDialog(this)!=DialogResult.OK||ed.Resultado==null)return;
- Modo("Sessões");abas.SelectedTab=inicio;
  if(indice.ContainsKey(ed.Resultado.Id)){arvore.SelectedNode=indice[ed.Resultado.Id];arvore.SelectedNode.EnsureVisible();}
  if(ed.Conectar)Iniciar(ed.Execucao,false);
  }
@@ -951,7 +2436,7 @@ class Painel:Form{
  }
  rdpCheio.Focus();
  }else{
- var terminal=t.Controls.OfType<Shell>().FirstOrDefault(q=>q.Visible);
+ var terminal=CamadasSSH.Ativo(t);
  if(terminal!=null)terminal.Focus();
  }
  }
@@ -980,9 +2465,8 @@ class Painel:Form{
  }
 
 
- void Diagnostico(){var p=Contexto();if(p==null||p.Tipo!="SSH")throw new Exception("Selecione uma sessão SSH.");Iniciar(p,true);}
  void Ajuda(){
- MessageBox.Show(this,"Yumoba v5.8"+Environment.NewLine+Environment.NewLine+"Ctrl+Shift+C / V    Copiar e colar em SSH\nRDP    Ative Copiar na barra e use Ctrl+C / V\nCtrl+N    Nova sessão\nCtrl+E    Editar sessão\nCtrl+W    Fechar aba fora do terminal\nCtrl+Shift+D    Dividir ou reunir SSH\nCtrl+Tab    Próxima aba\nCtrl+F    Buscar sessões\nF11    Tela cheia da sessão ativa ou voltar\nCtrl+Alt+Pause    Alternar tela cheia nativa RDP\n\nSSH e RDP abrem em abas. SFTP e os túneis independentes usam o OpenSSH externo. Os perfis da v6 continuam separados.","Sobre o Yumoba");
+ MessageBox.Show(this,"Yumoba v6.13.6"+Environment.NewLine+Environment.NewLine+"Ctrl+Shift+J    SSH via servidor atual na mesma aba\nCtrl+Shift+C / V    Copiar e colar em SSH\nRDP    Ative Copiar na barra e use Ctrl+C / V\nCtrl+N    Nova sessão\nCtrl+E    Editar sessão\nCtrl+W    Fechar aba fora do terminal\nCtrl+Shift+D    Dividir ou reunir SSH\nCtrl+Tab    Próxima aba\nCtrl+F    Buscar sessões\nF11    Tela cheia da sessão ativa ou voltar\nCtrl+Alt+Pause    Alternar tela cheia nativa RDP\n\nSSH e RDP abrem em abas. O painel SFTP usa a conexão SSH. Perfis independentes de SFTP e túneis usam OpenSSH. Os perfis da v5 continuam separados.","Sobre o Yumoba");
  }
  ToolStripMenuItem Comando(ToolStripItemCollection itens,string nome,Action acao,Keys atalho=Keys.None){
  var item=new ToolStripMenuItem(nome){ForeColor=UI.Texto,BackColor=UI.Area,ShortcutKeys=atalho};
@@ -1017,7 +2501,8 @@ class Painel:Form{
  nomeSec.Click+=delegate{Marcar(true);};
  duas.Panel2.Controls.Add(secundaria);duas.Panel2.Controls.Add(topoSec);
  duas.Panel1.Controls.Add(abas);duas.Panel1.Controls.Add(barraAbas);
- abas.Enter+=delegate{Marcar(false);};secundaria.Enter+=delegate{Marcar(true);};
+  abas.Enter+=delegate{Marcar(false);};secundaria.Enter+=delegate{Marcar(true);};
+  secundaria.SelectedIndexChanged+=delegate{Marcar(true);ReativarAba(secundaria.SelectedTab);};
  }
  void Dividir(){
  if(telaCheia)RestaurarTela();
@@ -1036,26 +2521,6 @@ class Painel:Form{
  }
 
 
- void Gerenciar(){
- if(!Repositorio.ConfirmarAcesso())return;
- using(var f=new Form{Text="Yumoba • Credenciais",ClientSize=new Size(690,405),StartPosition=FormStartPosition.CenterParent,BackColor=UI.Fundo,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false}){
- UI.TextoEm(f,"CREDENCIAIS   /   SSH e RDP",18,12,630,30,true).ForeColor=UI.Azul;
- var lista=UI.Por(f,new ListBox{BackColor=UI.Area,ForeColor=UI.Texto,HorizontalScrollbar=true,Font=UI.Fonte(14)},18,49,654,224);
- var perfis=dados.Where(p=>p.Tipo=="RDP"||p.Tipo=="SSH").OrderBy(p=>p.Nome).ToList();
- foreach(var p in perfis)lista.Items.Add((String.IsNullOrEmpty(p.Segredo)?"Sem senha":"Salva")+"    •    "+p.Tipo+"    "+p.Nome+"     "+p.Usuario+"    "+p.Host);
- if(perfis.Count>0)lista.SelectedIndex=0;
- UI.TextoEm(f,"As alterações valem na próxima conexão. A cópia de segurança anterior pode reter a senha protegida.",18,274,650,53);
- UI.Btn(f,"Editar autenticação",18,339,196,42,()=>{if(lista.SelectedIndex>=0)f.DialogResult=DialogResult.OK;},true);
- UI.Btn(f,"Esquecer senha",226,339,184,42,()=>{
- if(lista.SelectedIndex<0)return;var alvo=perfis[lista.SelectedIndex];if(String.IsNullOrEmpty(alvo.Segredo))return;
- if(MessageBox.Show(f,"Remover a senha salva de "+alvo.Nome+"?","Credenciais",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
- var limpo=alvo.Copia();limpo.Segredo=null;Salvar(dados.Select(q=>q==alvo?limpo:q).ToList());
- foreach(var t in abas.TabPages.Cast<TabPage>().Concat(secundaria.TabPages.Cast<TabPage>())){var snap=t.Tag as Perfil;if(snap!=null&&snap.Id==limpo.Id)snap.Segredo=null;}
- f.Close();
- });
- UI.Btn(f,"Fechar",548,339,124,42,()=>f.Close());
- if(f.ShowDialog(this)==DialogResult.OK)Editar(perfis[lista.SelectedIndex],false);
- }}
  void ExportarArquivo(){
  if(!Repositorio.ConfirmarAcesso())return;
  using(var dlg=new SaveFileDialog{Filter="Yumoba criptografado|*.ytx",FileName="Perfis.ytx",DefaultExt="ytx",Title="Exportar perfis sem senhas e chaves"}){
@@ -1142,7 +2607,7 @@ class Painel:Form{
  var tab=Visivel();var p=Contexto();
  if(p==null)throw new InvalidOperationException("Selecione uma conexão RDP ou abra um terminal SSH.");
  if(p.Tipo=="SSH"){
- var term=tab.Controls.OfType<Shell>().FirstOrDefault();
+ var term=CamadasSSH.Ativo(tab);
  if(term==null)throw new InvalidOperationException("Abra a conexão SSH para usar a área de transferência.");
  term.Focus();term.ContextMenuStrip.Show(term,new Point(12,12));return;
  }
@@ -1173,6 +2638,7 @@ class Painel:Form{
  Comando(s,"Exportar perfis criptografados…",ExportarArquivo);
  Comando(s,"Importar perfis criptografados…",ImportarArquivo);
  Comando(s,"Nova sessão…",()=>Editar(null,false),Keys.Control|Keys.N);
+ Comando(s,"Grupos…",OrganizarGrupos);
  Comando(s,"Conectar",Abrir);Comando(s,"Editar…",()=>EditarSelecionada(false),Keys.Control|Keys.E);
  Comando(s,"Duplicar perfil…",()=>EditarSelecionada(true));Comando(s,"Excluir perfil…",Apagar);
  Comando(s,"Fechar aba",()=>Fechar(Visivel()),Keys.Control|Keys.W);Comando(s,"Sair",Close);
@@ -1181,9 +2647,9 @@ class Painel:Form{
  Comando(s,"Barra lateral",()=>divisao.Panel1Collapsed=!divisao.Panel1Collapsed,Keys.Control|Keys.B);
  Comando(s,"Localizar sessão",MostrarBarra,Keys.Control|Keys.F);
  Comando(s,"Dividir ou reunir SSH",Dividir,Keys.Control|Keys.Shift|Keys.D);Comando(s,"Tela cheia",Ampliar,Keys.F11);
- s=GrupoMenu("&Ferramentas");Comando(s,"Gerenciar credenciais…",Gerenciar);
+ s=GrupoMenu("&Ferramentas");
  trava=Comando(s,"Bloquear Windows após 10 min sem atividade",AlternarBloqueio);
- Comando(s,"Verificar atualizações ao abrir…",DefinirAtualizacao);Comando(s,"Senha mestra…",()=>Repositorio.Configurar(db,dados));Comando(s,"Abrir SFTP",AbrirSftp);Comando(s,"Diagnóstico SSH",Diagnostico);
+ Comando(s,"Verificar atualizações ao abrir…",DefinirAtualizacao);Comando(s,"Senha mestra…",()=>Repositorio.Configurar(db,dados));Comando(s,"Arquivos SFTP",AbrirSftp);Comando(s,"SFTP externo…",SftpExterno);
  foreach(var nome in new[]{"Local","Remoto","SOCKS5"}){var t=nome;Comando(s,"Túnel "+nome+"…",()=>Editar(null,false,t));}
  s=GrupoMenu("&Terminal");Comando(s,"Copiar e colar • SSH e RDP…",Transferencia);Comando(s,"Nova sessão SSH…",()=>Editar(null,false,"SSH"));Comando(s,"Nova área de trabalho…",()=>Editar(null,false,"RDP"));
  Comando(s,"Duplicar conexão",Abrir);
@@ -1191,10 +2657,10 @@ class Painel:Form{
  s=GrupoMenu("A&juda");Comando(s,"Sobre e atalhos",Ajuda,Keys.F1);
  faixa=new Panel{BackColor=UI.Barra,Dock=DockStyle.Top,Height=64,AutoScroll=true};
  int x=3;
- Action<string,Action> f=(nome,acao)=>{int w=nome=="Diagnóstico"?80:nome=="Tela cheia"?72:65;UI.Ferramenta(faixa,nome,x,1,w,60,acao);x+=w;};
+ Action<string,Action> f=(nome,acao)=>{int w=nome=="Tela cheia"?72:65;var botao=UI.Ferramenta(faixa,nome,x,1,w,60,acao);if(nome=="Grupos"){botao.Image.Dispose();botao.Image=UI.Icone("Pasta",30);}x+=w;};
  f("Sessão",()=>Editar(null,false));f("Conectar",Abrir);f("Editar",()=>EditarSelecionada(false));f("Duplicar",()=>EditarSelecionada(true));
  x+=9;f("Sessões",MostrarBarra);
- f("Copiar",Transferencia);f("Cofre",Gerenciar);f("Túneis",FiltroTuneis);f("SFTP",AbrirSftp);f("Dividir",Dividir);f("Tela cheia",Ampliar);f("Diagnóstico",Diagnostico);
+ f("Grupos",OrganizarGrupos);f("Copiar",Transferencia);f("Túneis",FiltroTuneis);f("SFTP",AbrirSftp);f("Dividir",Dividir);f("Tela cheia",Ampliar);
  x+=9;f("Início",()=>abas.SelectedTab=inicio);f("Fechar",()=>Fechar(Visivel()));f("Ajuda",Ajuda);
  }
  void Mudar(int delta){abas.SelectedIndex=(abas.SelectedIndex+abas.TabCount+delta)%abas.TabCount;}
@@ -1247,6 +2713,48 @@ class Painel:Form{
  tituloLateral.Text=modo;
  if(pesquisa.Text.Length>0)pesquisa.Clear();else Mostrar();
  }
+ void OrganizarGrupos(){
+  using(var f=new Form{Text="Grupos de sessões",Size=new Size(620,500),MinimumSize=new Size(520,420),
+   StartPosition=FormStartPosition.CenterParent,BackColor=UI.Fundo,ForeColor=UI.Texto,Font=UI.Fonte(14)}){
+   var topo=new Panel{Dock=DockStyle.Top,Height=123};
+   var rodape=new Panel{Dock=DockStyle.Bottom,Height=60};
+   var lista=new CheckedListBox{Dock=DockStyle.Fill,CheckOnClick=true,BackColor=UI.Area,ForeColor=UI.Texto,
+    BorderStyle=BorderStyle.None,IntegralHeight=false,HorizontalScrollbar=true,AccessibleName="Sessões do grupo"};
+   UI.TextoEm(topo,"Grupo existente",12,5,224,22,true);
+   UI.TextoEm(topo,"Nome do grupo",255,5,220,22,true);
+   var sel=UI.Por(topo,new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,FlatStyle=FlatStyle.Flat,BackColor=UI.Campo,ForeColor=UI.Texto},12,32,227,30);
+   var nome=UI.CampoEm(topo,"Grupo",255,32,315);nome.MaxLength=128;nome.Anchor=AnchorStyles.Left|AnchorStyles.Right|AnchorStyles.Top;
+   var dica=UI.TextoEm(topo,"Marque as sessões que devem ficar neste grupo. Desmarcar uma sessão remove apenas o vínculo com este grupo.",12,65,560,52);
+   dica.Anchor=nome.Anchor;
+   var itens=dados.OrderBy(p=>p.Nome).ToList();
+   var nomes=Grupos.Nomes(dados);
+   sel.Items.Add("+ Novo grupo");sel.Items.AddRange(nomes);
+   sel.SelectedIndexChanged+=delegate{
+    string atual=sel.SelectedIndex<1?"":nomes[sel.SelectedIndex-1];nome.Text=atual;
+    lista.Items.Clear();
+    foreach(var p in itens)lista.Items.Add("  "+p.Nome+"   ·   "+p.Tipo+"   ·   "+(String.IsNullOrEmpty(p.Grupo)?"Sem grupo":p.Grupo),atual!=""&&p.Grupo==atual);
+   };
+   sel.SelectedIndex=0;
+   UI.Btn(rodape,"Salvar grupo",12,12,138,34,()=>{
+    var id=sel.SelectedIndex;string atual=id<1?"":nomes[id-1];var novo=Grupos.Limpar(nome.Text);
+    if(novo=="")throw new Exception("Informe o nome do grupo.");
+    if(nomes.Any(x=>x!=atual&&String.Equals(x,novo,StringComparison.OrdinalIgnoreCase)))throw new Exception("Esse grupo já existe. Selecione-o na lista.");
+    var ids=new HashSet<string>(lista.CheckedIndices.Cast<int>().Select(i=>itens[i].Id));
+    if(ids.Count==0)throw new Exception("Marque ao menos uma sessão ou escolha Remover grupo.");
+    Salvar(Grupos.Organizar(dados,atual,novo,ids));f.Close();
+   },true);
+   UI.Btn(rodape,"Remover grupo",160,12,149,34,()=>{
+    if(sel.SelectedIndex<1)return;
+    var atual=nomes[sel.SelectedIndex-1];
+    if(MessageBox.Show(f,"Remover o grupo "+atual+"? Todas as sessões serão mantidas.","Grupos",MessageBoxButtons.YesNo)==DialogResult.Yes){
+     Salvar(Grupos.Organizar(dados,atual,"",new HashSet<string>()));f.Close();
+    }
+   });
+   f.CancelButton=UI.Btn(rodape,"Cancelar",319,12,120,34,()=>f.Close());
+   f.Controls.Add(lista);f.Controls.Add(topo);f.Controls.Add(rodape);
+   f.ShowDialog(this);
+  }
+ }
  void NovaNaBarra(){
  if(modo=="Túneis")FiltroTuneis();
  else Editar(null,false,modo=="RDP"?"RDP":"SSH");
@@ -1283,7 +2791,7 @@ class Painel:Form{
  contagem=UI.TextoEm(rodape,"",10,2,180,27);
  arvore.Dock=DockStyle.Fill;arvore.Font=UI.Fonte();arvore.BackColor=UI.Area;arvore.ForeColor=UI.Texto;arvore.ImageList=imagens;arvore.BorderStyle=BorderStyle.None;
  arvore.HideSelection=false;arvore.ShowLines=false;arvore.ShowNodeToolTips=true;arvore.ItemHeight=26;arvore.Indent=16;arvore.FullRowSelect=true;
- arvore.NodeMouseClick+=delegate(object s,TreeNodeMouseClickEventArgs e){Marcar(false);arvore.SelectedNode=e.Node;if(e.Node.Tag is Perfil)abas.SelectedTab=inicio;Estado();};
+ arvore.NodeMouseClick+=delegate(object s,TreeNodeMouseClickEventArgs e){arvore.SelectedNode=e.Node;var p=e.Node.Tag as Perfil;if(p!=null)FocarPerfil(p);else Marcar(false);Estado();};
  arvore.AfterSelect+=delegate{if(!atualizando)Estado();};
  arvore.NodeMouseDoubleClick+=delegate(object s,TreeNodeMouseClickEventArgs e){if(e.Node.Tag is Perfil)UI.Tentar(()=>AbrirPerfil(e.Node.Tag as Perfil));else if(e.Node.Name=="vazio"&&pesquisa.Text=="")UI.Tentar(NovaNaBarra);};
  arvore.KeyDown+=delegate(object s,KeyEventArgs e){if(e.KeyCode==Keys.Enter&&Atual()!=null){e.SuppressKeyPress=true;UI.Tentar(()=>AbrirPerfil(Atual()));}if(e.KeyCode==Keys.Delete)UI.Tentar(Apagar);};
@@ -1295,10 +2803,10 @@ class Painel:Form{
  }
  void Construir(){
  Icon=Icon.ExtractAssociatedIcon(typeof(Painel).Assembly.Location);
- Text="Yumoba v5.8";Font=new Font("Segoe UI",9.75f,GraphicsUnit.Point);AutoScaleMode=AutoScaleMode.None;ForeColor=UI.Texto;BackColor=UI.Fundo;StartPosition=FormStartPosition.CenterScreen;
+ Text="Yumoba v6.13.6";Font=new Font("Segoe UI",9.75f,GraphicsUnit.Point);AutoScaleMode=AutoScaleMode.None;ForeColor=UI.Texto;BackColor=UI.Fundo;StartPosition=FormStartPosition.CenterScreen;
  MinimumSize=new Size(795,480);var work=Screen.FromPoint(Cursor.Position).WorkingArea;ClientSize=new Size(Math.Min(1230,work.Width-60),Math.Min(765,work.Height-90));
  imagens.ImageSize=new Size(18,18);imagens.ColorDepth=ColorDepth.Depth32Bit;
- foreach(var k in UI.tipos.Concat(new[]{"Pasta","Início","Nova"}))imagens.Images.Add(k,UI.Icone(k,18));
+ foreach(var k in UI.tipos.Concat(new[]{"Pasta","Início","Nova"})){imagens.Images.Add(k,UI.Icone(k,18));imagens.Images.Add(k+"Aberta",UI.IconeAberta(k,18));}
  var inf=new Panel{Dock=DockStyle.Bottom,Height=26,BackColor=UI.Barra};
  status=UI.TextoEm(inf,"",0,1,inf.Width,24);status.Anchor=AnchorStyles.Left|AnchorStyles.Right|AnchorStyles.Top;status.ForeColor=UI.Fraco;status.AutoEllipsis=true;
  divisao=new SplitContainer{Dock=DockStyle.Fill,BackColor=UI.Linha,SplitterWidth=4,FixedPanel=FixedPanel.Panel1,Size=ClientSize,Panel1MinSize=222,Panel2MinSize=365,SplitterDistance=269};
@@ -1310,18 +2818,24 @@ class Painel:Form{
  int i=0;foreach(var rot in new[]{"＋","‹","›"}){
  int k=i;var b=UI.Btn(barraAbas,rot,barraAbas.Width-78+i*26,3,25,27,delegate{if(k==0)Editar(null,false);else Mudar(k==1?-1:1);});
  b.Anchor=AnchorStyles.Top|AnchorStyles.Right;i++;}
- abas.SelectedIndexChanged+=delegate{Marcar(false);};abas.ControlRemoved+=delegate{PintarAbas();};
+ abas.SelectedIndexChanged+=delegate{Marcar(false);ReativarAba(abas.SelectedTab);};abas.ControlRemoved+=delegate{PintarAbas();};
  SegundaArea();
  Controls.Add(divisao);Controls.Add(inf);Controls.Add(faixa);Controls.Add(menu);faixa.Resize+=delegate{faixa.Height=faixa.Width<890?81:64;};
  Icon=System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);PrepararTela();PaginaInicial();
  FormClosing+=delegate(object sender,FormClosingEventArgs e){
  if((fixada!=null||abas.TabCount>1)&&MessageBox.Show("Encerrar todas as sessões abertas?","Yumoba",MessageBoxButtons.YesNo)!=DialogResult.Yes){e.Cancel=true;return;}
  if(telaCheia)RestaurarTela();Reunir(false);while(abas.TabCount>1)Fechar(abas.TabPages[1]);};
- if(File.Exists(db))dados=Ler();
+ if(File.Exists(db)){dados=Ler();Grupos.Normalizar(dados);}
  if(File.Exists(favoritos))recentes=File.ReadLines(favoritos).Take(9).ToList();
  Mostrar();
  }
  public Painel(){Disposed+=delegate{menusDinamicos.Dispose();};Construir();}
+
+ void ReativarAba(TabPage tab){
+  if(tab==null)return;
+  var shell=CamadasSSH.Ativo(tab);
+  if(shell!=null)shell.ReativarAba();
+ }
 
 
  void Fechar(TabPage tab){
@@ -1349,6 +2863,34 @@ class Painel:Form{
  Shell.Ponte(t,p,regra.Alvo,int.Parse(regra.Porta),int.Parse(regra.Escuta),dir);t.Text+="  •  :"+regra.Escuta;
  }
  }
+ string BuscarSenhaSalto(Perfil alvo,string hash){
+  var raiz=dados.FirstOrDefault(x=>x.Id==alvo.RaizSSH&&x.Tipo=="SSH");
+  var segredo=raiz==null?null:Perfil.LerSalto(raiz,alvo,hash);
+  if(segredo!=null)return segredo;
+  var candidatos=dados.Where(x=>x.Tipo=="SSH"&&String.Equals(x.Host,alvo.Host,StringComparison.OrdinalIgnoreCase)
+   &&x.Porta==alvo.Porta&&x.Usuario==alvo.Usuario&&String.IsNullOrEmpty(x.Arquivo)&&!String.IsNullOrEmpty(x.Segredo)
+   &&(x.Via==alvo.Via||String.IsNullOrEmpty(x.Via))).OrderByDescending(x=>x.Via==alvo.Via).ToList();
+  if(candidatos.Count==0||candidatos.Count>1&&candidatos[0].Via==candidatos[1].Via)return null;
+  return candidatos[0].Senha();
+ }
+ void SalvarSenhaSalto(Perfil alvo,string hash,string valor){
+  var novos=dados.Select(x=>x.Copia()).ToList();
+  var raiz=novos.FirstOrDefault(x=>x.Id==(alvo.RaizSSH??alvo.Id)&&x.Tipo=="SSH");
+  if(alvo.RaizSSH==null){
+   if(raiz==null){raiz=alvo.Copia();raiz.Ponte=0;raiz.Temporaria=false;novos.Add(raiz);}
+   if(raiz.Destinatario()!=alvo.Destinatario())throw new InvalidOperationException("O perfil mudou durante a conexão.");
+   raiz.Guardar(valor);
+  }else{
+   if(raiz==null){
+    var origem=alvo.EntradaRota;
+    if(origem==null||origem.Id!=alvo.RaizSSH)throw new InvalidOperationException("Rota indisponível.");
+    raiz=new Perfil{Id=origem.Id,Tipo="SSH",Nome=origem.Nome,Host=origem.Host,Porta=origem.Porta,Usuario=origem.Usuario,Via=origem.Via};
+    novos.Add(raiz);
+   }
+   raiz.Memorizar(alvo,hash,valor);
+  }
+  Salvar(novos);
+ }
  void Iniciar(Perfil p,bool debug){ if(telaCheia)RestaurarTela();p=p.Copia();
  var cmd=(p.Tipo=="SSH"||p.Tipo=="RDP")?null:p.Comando();
  if(cmd==null)p.Validar();
@@ -1360,7 +2902,13 @@ class Painel:Form{
  }
  if(p.Tipo!="SSH"){Process.Start(cmd);return;}
  if(string.IsNullOrEmpty(p.Usuario))p.Usuario=Environment.UserName;
- var t=Nova(p);try{Rede(t,p);var term=new Shell();t.Controls.Add(term);term.Abrir(p,dir,debug);}catch{Fechar(t);throw;}
+ if(!dados.Any(o=>o.Id==p.Id)&&String.IsNullOrEmpty(p.Via)&&String.IsNullOrEmpty(p.Segredo)&&String.IsNullOrEmpty(p.Arquivo)){
+   var iguais=dados.Where(o=>o.Tipo=="SSH"&&String.IsNullOrEmpty(o.Via)&&o.Destinatario()==p.Destinatario()).Take(2).ToList();
+   if(iguais.Count==1){p.Id=iguais[0].Id;if(String.IsNullOrEmpty(iguais[0].Arquivo))p.Segredo=iguais[0].Segredo;}
+  }
+  p.ConsultarSalto=BuscarSenhaSalto;p.PersistirSalto=SalvarSenhaSalto;
+  var t=Nova(p);try{Rede(t,p);new CamadasSSH(t,dir,debug,Estado).Entrar(p);}
+catch{Fechar(t);throw;}
  }
  internal static Perfil SelecionarContexto(bool naLista,Perfil selecionado,Perfil ativo){
  return naLista?selecionado:ativo;
@@ -1376,10 +2924,16 @@ class Painel:Form{
  return new Perfil{Nome=p.Nome,Tipo="SFTP",Host=p.Host,Porta=p.Porta,Usuario=p.Usuario,Arquivo=p.Arquivo};
  }
  void AbrirSftp(){
+  var tab=Visivel();
+  var term=tab==null?null:CamadasSSH.Ativo(tab);
+  if(term!=null){term.ShowFiles();return;}
+  SftpExterno();
+ }
+ void SftpExterno(){
  var arquivo=DestinoSftp(Contexto());
  arquivo.Validar();
  var alvo=(String.IsNullOrEmpty(arquivo.Usuario)?"":arquivo.Usuario+"@")+arquivo.Host+" • porta "+arquivo.Porta;
- if(MessageBox.Show(this,"Abrir uma nova conexão SFTP externa para "+alvo+"?"+Environment.NewLine+"O OpenSSH pode solicitar autenticação própria. A senha salva não será enviada ao processo externo.","Yumoba v5 • SFTP",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes)
+ if(MessageBox.Show(this,"Abrir uma nova conexão SFTP externa para "+alvo+"?"+Environment.NewLine+"O OpenSSH pode solicitar autenticação própria. A senha salva não será enviada ao processo externo.","Yumoba v6 • SFTP",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes)
  Iniciar(arquivo,false);
  }
  void Abrir(){
@@ -1387,38 +2941,41 @@ class Painel:Form{
  if(p.Tipo=="Externo"&&MessageBox.Show("Abra apenas arquivos confiáveis. Abrir "+p.Arquivo+"?","Perfil externo",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
  Iniciar(p,false);
  }
- internal static bool MigrarV5(string raiz,string destino){
- string alvo=Path.Combine(destino,"perfis.xml");
- if(File.Exists(alvo)||File.Exists(alvo+".bak"))return false;
- var lista=new List<Perfil>();
- var chaves=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
- foreach(var pasta in new[]{Path.Combine(raiz,"Yumoba","v6-testes"),Path.Combine(raiz,"ConexoesLivres")}){
- var origem=Path.Combine(pasta,"perfis.xml");
- if(!File.Exists(origem))continue;
- var perfis=pasta.EndsWith("v6-testes")?Repositorio.Inicializar(origem,()=>Repositorio.Pedir("Importar da v6 • senha mestra",false),false):Repositorio.Legado(origem);
- lista=lista.Count==0?perfis:Importacao.Mesclar(lista,perfis);
- foreach(var f in Directory.GetFiles(pasta,"*.hostkey")){
- string nome=Path.GetFileName(f);
- if(!Regex.IsMatch(nome,@"\A[A-F0-9]{64}\.hostkey\z"))continue;
- string valor=File.ReadAllText(f);
- if(chaves.ContainsKey(nome)&&chaves[nome]!=valor)throw new InvalidDataException("Conflito de chaves SSH entre as bases. Confira a identidade do servidor.");
- chaves[nome]=valor;
+ static string PrimeiraInstalacao(int linha){
+ string nome="Yumoba-v"+linha+".exe";
+ string destino=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","Yumoba",nome);
+ if(File.Exists(destino))return null;
+ var escolha=MessageBox.Show("Instalar o Yumoba para sua conta em\n"+destino+"?\n\nSim: instalar e abrir.\nNão: usar a cópia portátil.","Yumoba • Instalação",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Question);
+ if(escolha==DialogResult.Cancel)throw new OperationCanceledException();
+ if(escolha==DialogResult.No)return null;
+ Directory.CreateDirectory(Path.GetDirectoryName(destino));
+ var tmp=destino+"."+Guid.NewGuid().ToString("N")+".tmp";
+ try{File.Copy(Application.ExecutablePath,tmp);File.Move(tmp,destino);}
+ finally{if(File.Exists(tmp))File.Delete(tmp);}
+ return destino;
  }
+ internal static bool PrepararDev(string origem,string destino){
+ if(File.Exists(destino)||File.Exists(destino+".bak")||!File.Exists(origem))return false;
+ var pasta=Path.GetDirectoryName(destino);
+ if(Directory.Exists(pasta)&&Directory.GetFiles(pasta,"perfis.xml.history.*").Length>0)return false;
+ Directory.CreateDirectory(pasta);
+ var tmp=destino+"."+Guid.NewGuid().ToString("N")+".tmp";
+ try{
+ File.Copy(origem,tmp,false);
+ using(var f=File.OpenRead(tmp)){
+ if(f.Length<=21||f.ReadByte()!=89||f.ReadByte()!=77||f.ReadByte()!=66||f.ReadByte()!=49)
+ throw new InvalidDataException("Formato de perfis incompatível. Para importar, use um cofre protegido do Yumoba.");
  }
- if(lista.Count==0)return false;
- Directory.CreateDirectory(destino);
- foreach(var item in chaves){
- string f=Path.Combine(destino,item.Key);
- if(File.Exists(f)){if(File.ReadAllText(f)!=item.Value)throw new InvalidDataException("Chave SSH diferente na pasta da v5.");}
- else File.WriteAllText(f,item.Value);
- }
- if(File.Exists(alvo))throw new IOException("A base foi alterada durante a migração.");Repositorio.Gravar(alvo,lista);return true;
+ File.Move(tmp,destino);
+ return true;
+ }finally{if(File.Exists(tmp))File.Delete(tmp);}
  }
  [STAThread] static void Main(string[] args){
+ string novaCopia=null;
  Application.EnableVisualStyles();
- using(var m=new System.Threading.Mutex(false,@"Local\YumobaV5")){
- bool livre=true;try{livre=m.WaitOne(0);}catch(System.Threading.AbandonedMutexException){}if(!livre){MessageBox.Show("Yumoba v5.8 já está aberto.");return;}
- try{if(!MigrarV5(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),dir))Repositorio.Inicializar(db,()=>Repositorio.Pedir("Desbloquear Yumoba v5",false),true);using(var w=new Painel()){w.Shown+=delegate{w.Vigiar();w.VerificarLote();w.ConsultarVersao(false);};Application.Run(w);}}catch(OperationCanceledException){}catch(CryptographicException){MessageBox.Show("Não foi possível abrir o cofre. Confira a senha mestra, a conta Windows e a integridade dos arquivos.");}catch(Exception e){MessageBox.Show(e.Message);}finally{Repositorio.Limpar();m.ReleaseMutex();}
+ using(var m=new System.Threading.Mutex(false,@"Local\YumobaV6Testes")){
+ bool livre=true;try{livre=m.WaitOne(0);}catch(System.Threading.AbandonedMutexException){}if(!livre){MessageBox.Show("Yumoba v6.13 • Testes já está aberto.");return;}
+ try{novaCopia=PrimeiraInstalacao(6);if(novaCopia!=null)return;PrepararDev(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Yumoba","v5","perfis.xml"),db);Repositorio.Inicializar(db,()=>Repositorio.Pedir("Desbloquear Yumoba v6",false),true);using(var w=new Painel()){w.Shown+=delegate{w.Vigiar();w.VerificarLote();w.ConsultarVersao(false);};Application.Run(w);}}catch(OperationCanceledException){}catch(CryptographicException){MessageBox.Show("Não foi possível abrir os perfis protegidos. Confira a senha mestra, a conta Windows e a integridade dos arquivos.");}catch(Exception e){MessageBox.Show(e.Message);}finally{Repositorio.Limpar();m.ReleaseMutex();if(novaCopia!=null)UI.Tentar(()=>Process.Start(new ProcessStartInfo(novaCopia){UseShellExecute=false}));}
  }
  }
 }
@@ -1435,7 +2992,7 @@ public class Regra {
 static class UI {
  public static Color Fundo=Color.FromArgb(22,29,39),Barra=Color.FromArgb(36,48,64),Area=Color.FromArgb(28,39,54),Campo=Color.FromArgb(24,26,30),Linha=Color.FromArgb(66,70,76),Texto=Color.FromArgb(238,240,243),Fraco=Color.FromArgb(172,181,193),Azul=Color.FromArgb(78,218,198),Verde=Color.FromArgb(122,216,153),Ouro=Color.FromArgb(249,191,94),Ativo=Color.FromArgb(25,90,95);
  public static Font Fonte(float size=13,bool bold=false){return new Font("Segoe UI",size,bold?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel);}
- public static void Tentar(Action a){try{a();}catch(Exception e){MessageBox.Show(e.Message,"Yumoba v5",MessageBoxButtons.OK,MessageBoxIcon.Information);}}
+ public static void Tentar(Action a){try{a();}catch(Exception e){MessageBox.Show(e.Message,"Yumoba v6",MessageBoxButtons.OK,MessageBoxIcon.Information);}}
  public static T Por<T>(Control p,T c,int x,int y,int w,int h) where T:Control{
  c.SetBounds(x,y,w,h);p.Controls.Add(c);return c;}
  public static Label TextoEm(Control p,string s,int x,int y,int w,int h,bool bold=false){
@@ -1503,14 +3060,12 @@ static class UI {
  case "Editar":gl="\uE70F";cor=Ouro;break;
  case "Duplicar":gl="\uE8C8";cor=Color.Plum;break;
  case "Sessões":gl="\uE8F1";break;
- case "Cofre":gl="\uE72E";cor=Color.Gold;break;
  case "Copiar":gl="\uE8C8";cor=Color.Turquoise;break;
  case "Tela cheia":gl="\uE740";cor=Color.LightSteelBlue;break;
  case "Início":gl="\uE80F";cor=Color.LightSkyBlue;break;
  case "Localizar":gl="\uE721";cor=Ouro;break;
  case "Fechar":gl="\uE8BB";cor=Color.Salmon;break;
  case "Ajuda":gl="\uE897";cor=Color.LightSkyBlue;break;
- case "Diagnóstico":gl="\uE9D9";cor=Color.LightSalmon;break;
  default:gl="\uE713";break;}
  var img=new Bitmap(tam,tam);
  using(var g=Graphics.FromImage(img))using(var f=new Font("Segoe MDL2 Assets",tam*.81f,GraphicsUnit.Pixel))using(var b=new SolidBrush(cor))using(var sf=new StringFormat{LineAlignment=StringAlignment.Center,Alignment=StringAlignment.Center,FormatFlags=StringFormatFlags.NoClip|StringFormatFlags.NoWrap}){
@@ -1518,6 +3073,15 @@ static class UI {
  g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;g.DrawString(gl,f,b,new RectangleF(0,0,tam,tam),sf);
  if(id=="SSH"){using(var pen=new Pen(cor,Math.Max(1,tam/17f))){g.DrawLines(pen,new[]{new PointF(tam*.26f,tam*.36f),new PointF(tam*.39f,tam*.49f),new PointF(tam*.26f,tam*.61f)});g.DrawLine(pen,tam*.46f,tam*.63f,tam*.68f,tam*.63f);}}
  }return img;
+ }
+ public static Image IconeAberta(string id,int tam){
+  var img=Icone(id,tam);
+  using(var g=Graphics.FromImage(img))using(var halo=new SolidBrush(Color.FromArgb(18,27,41)))using(var dot=new SolidBrush(Color.FromArgb(68,225,140))){
+   g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+   float d=Math.Max(5,tam*.36f),x=tam-d,y=tam-d;
+   g.FillEllipse(halo,x-1,y-1,d+2,d+2);g.FillEllipse(dot,x,y,d,d);
+  }
+  return img;
  }
  public static Button Ferramenta(Control p,string nome,int x,int y,int w,int h,Action a){
  var b=Btn(p,nome,x,y,w,h,a);b.BackColor=Barra;b.Image=Icone(nome,30);b.TextImageRelation=TextImageRelation.ImageAboveText;b.Font=Fonte(12);b.Margin=Padding.Empty;
@@ -1560,9 +3124,10 @@ class Editor:Form {
  readonly Dictionary<string,Panel> paginas=new Dictionary<string,Panel>();
  readonly List<Perfil> gates=new List<Perfil>();
  internal string Tipo;
- internal TextBox nome,grupo,host,porta,usuario,senha,chave,arquivo;
+ internal ComboBox grupo;
+ internal TextBox nome,host,porta,usuario,senha,chave,arquivo;
  internal ComboBox via;
- internal CheckBox lembrar,ctrl,ajustar,reconectar,copiar,imprimir;
+ internal CheckBox caixaX,arquivosPermitidos,monitorPermitido,lembrar,ctrl,ajustar,reconectar,copiar,imprimir;
  internal ComboBox resolucao;
  internal DataGridView regras;
  internal TextBox entrada,destino,saida;
@@ -1577,7 +3142,7 @@ class Editor:Form {
  var p=atual??new Perfil{Tipo=padrao};
  perfilOriginal=p.Tipo;
  preservada=!copia&&!String.IsNullOrEmpty(p.Segredo);
- Text=(atual==null?"Nova sessão":copia?"Duplicar sessão":"Editar sessão")+"   •   Yumoba v5.8";
+ Text=(atual==null?"Nova sessão":copia?"Duplicar sessão":"Editar sessão")+"   •   Yumoba v6.13.6";
  BackColor=UI.Fundo;ForeColor=UI.Texto;Font=UI.Fonte();AutoScaleMode=AutoScaleMode.None;
  StartPosition=FormStartPosition.CenterParent;ShowInTaskbar=false;MinimizeBox=false;MinimumSize=new Size(580,390);
  var wa=Screen.FromPoint(Cursor.Position).WorkingArea;
@@ -1592,9 +3157,14 @@ class Editor:Form {
  caption=UI.TextoEm(layout,"",16,79,760,22,true);caption.ForeColor=UI.Azul;
  UI.Por(layout,bloco,16,104,768,122);bloco.BackColor=UI.Area;
  nome=TextoComRotulo(bloco,"Nome da sessão","Nome",14,7,353,p.Nome+(copia?" (cópia)":""));
- grupo=TextoComRotulo(bloco,"Pasta","Grupo",381,7,370,p.Grupo);
- grupo.AutoCompleteMode=AutoCompleteMode.SuggestAppend;grupo.AutoCompleteSource=AutoCompleteSource.CustomSource;
- grupo.AutoCompleteCustomSource.AddRange(dados.Select(q=>q.Grupo).Where(q=>!string.IsNullOrWhiteSpace(q)).Distinct().ToArray());
+ UI.TextoEm(bloco,"Grupo",381,7,370,21);
+ grupo=UI.Por(bloco,new ComboBox{Name="Grupo",AccessibleName="Grupo",DropDownStyle=ComboBoxStyle.DropDown,
+  BackColor=UI.Campo,ForeColor=UI.Texto,FlatStyle=FlatStyle.Flat,Font=UI.Fonte(16),MaxLength=128},381,29,370,29);
+ grupo.Items.AddRange(Grupos.Nomes(dados));
+ grupo.Text=Grupos.Nome(p.Grupo,dados);
+ grupo.KeyDown+=delegate(object sender,KeyEventArgs e){
+  if(e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;ConfirmarGrupo();}
+ };
  host=TextoComRotulo(bloco,"Servidor ou endereço IP","Host",14,63,351,p.Host);
  usuario=TextoComRotulo(bloco,"Usuário","Usuario",380,63,256,p.Usuario);
  porta=TextoComRotulo(bloco,"Porta","Porta",651,63,100,p.Porta);
@@ -1630,8 +3200,6 @@ class Editor:Form {
  if(regras.Rows.Count==0)regras.Rows.Add();
  UI.TextoEm(rede,"Digite direto na tabela. Exemplo   15432  →  db.interno  →  5432.  Linhas vazias são ignoradas.",16,191,734,40).ForeColor=UI.Fraco;
 
- manterCofre=UI.Check(auth,"Manter a senha do mesmo cofre ao trocar somente a máquina de destino",16,174,732,false);
- manterCofre.Visible=false;
  var ss=Pagina("Senhasegura");
  UI.TextoEm(ss,"Mantenha o endereço do cofre no campo Servidor acima. Para trocar de máquina, edite apenas o destino.",15,4,739,37).ForeColor=UI.Fraco;
  loginCofre=TextoComRotulo(ss,"Usuário do cofre","LoginCofre",16,46,346,"");
@@ -1641,9 +3209,7 @@ class Editor:Form {
  resumoSS=UI.TextoEm(ss,"",16,162,732,40,true);resumoSS.ForeColor=UI.Azul;
  UI.Btn(ss,"Usar modelo do MobaXterm…",16,205,245,30,ModelosRdp);
  UI.Btn(ss,"Voltar ao RDP simples",274,205,210,30,LimparModelo);
- usuario.TextChanged+=delegate{LerExpressao();RevisarCofre();};
- host.TextChanged+=delegate{RevisarCofre();};porta.TextChanged+=delegate{RevisarCofre();};
- lembrar.CheckedChanged+=delegate{RevisarCofre();};senha.TextChanged+=delegate{RevisarCofre();};
+ usuario.TextChanged+=delegate{LerExpressao();};
  foreach(var campo in new[]{loginCofre,dominioFinal,contaFinal,maquinaFinal})campo.TextChanged+=delegate{ComporExpressao();};
  var desk=Pagina("Tela e dispositivos");
  ajustar=UI.Check(desk,"Ajustar a imagem à janela",16,11,344,!p.TamanhoFixo);
@@ -1657,9 +3223,13 @@ class Editor:Form {
  UI.TextoEm(desk,"Ctrl+C e Ctrl+V entre este computador e o remoto. Reconecte para aplicar. A política do servidor pode bloquear o recurso.",16,171,723,40).ForeColor=UI.Fraco;
 
  var term=Pagina("Terminal");
- ctrl=UI.Check(term,"Backspace envia Ctrl+H em vez de DEL",16,16,600,p.CtrlH);
- UI.TextoEm(term,"Use Ctrl+H se o sistema remoto não reconhecer a tecla Backspace. Delete apaga à direita em shells compatíveis.",16,55,721,57).ForeColor=UI.Fraco;
- UI.TextoEm(term,"Ctrl+Shift+C copia. Ctrl+V ou Ctrl+Shift+V cola. Sem seleção, Ctrl+C interrompe.",16,139,712,40,true);
+ caixaX=UI.Check(term,"Encaminhar X11 para um servidor X local autenticado (experimental)",16,176,730,p.X11);
+ arquivosPermitidos=UI.Check(term,"Abrir navegador SFTP ao conectar por SSH",16,145,730,!p.DesativarArquivos);
+ monitorPermitido=UI.Check(term,"Monitorar recursos do servidor Linux nesta sessão SSH",16,83,730,!p.DesativarMonitor);
+ UI.TextoEm(term,"Consulta /proc e o disco a cada 3 segundos em um canal SSH separado.",16,109,730,30).ForeColor=UI.Fraco;
+ ctrl=UI.Check(term,"Backspace envia Ctrl+H em vez de DEL",16,7,600,p.CtrlH);
+ UI.TextoEm(term,"Use Ctrl+H se o sistema remoto não reconhecer a tecla Backspace. Delete apaga à direita em shells compatíveis.",16,35,733,40).ForeColor=UI.Fraco;
+ UI.TextoEm(term,"Ctrl+Shift+C copia. Ctrl+V ou Ctrl+Shift+V cola. Sem seleção, Ctrl+C interrompe.",16,204,734,34,true);
  var tun=Pagina("Encaminhamento");
  entrada=TextoComRotulo(tun,"Porta de escuta","Entrada",16,15,177,p.Entrada);
  destino=TextoComRotulo(tun,"Servidor de destino","Destino",207,15,326,p.Destino);
@@ -1681,6 +3251,14 @@ class Editor:Form {
  Shown+=delegate{if(string.IsNullOrEmpty(nome.Text))nome.Focus();else if(Tipo=="Externo")arquivo.Focus();else host.Focus();};
  }
 
+ internal void ConfirmarGrupo(){
+  grupo.DroppedDown=false;grupo.Text=Grupos.Nome(grupo.Text,perfis);
+  grupo.SelectionStart=grupo.Text.Length;grupo.SelectionLength=0;
+ }
+ protected override bool ProcessCmdKey(ref Message msg,Keys keyData){
+  if(grupo!=null&&grupo.ContainsFocus&&keyData==Keys.Enter){ConfirmarGrupo();return true;}
+  return base.ProcessCmdKey(ref msg,keyData);
+ }
  TextBox TextoComRotulo(Control p,string rot,string id,int x,int y,int w,string valor){
  var label=UI.TextoEm(p,rot,x,y,w,21);label.Tag=id;
  var box=UI.CampoEm(p,id,x,y+22,w,valor);box.Tag=id;label.Click+=delegate{box.Focus();};return box;
@@ -1752,25 +3330,13 @@ class Editor:Form {
  if(ssh)nomes.Add("Terminal");if(rdp){nomes.Insert(1,"Senhasegura");nomes.Insert(2,"Tela e dispositivos");LerExpressao();}
  int xx=0;foreach(var s in nomes){var titulo=s;int w=s.Length>13?166:139;
  var b=UI.Btn(abas,s,xx,0,w,34,()=>Exibir(titulo));xx+=w+2;botoes.Add(b);}
- Exibir(nomes[0]);AtualizarSenha();RevisarCofre();if(aviso!=null)aviso.Text="";
+ Exibir(nomes[0]);AtualizarSenha();if(aviso!=null)aviso.Text="";
  }
 
- internal CheckBox manterCofre;
  internal TextBox loginCofre,dominioFinal,contaFinal,maquinaFinal;
  Label resumoSS;
  bool sincronizando,modeloCompleto=true;
  static readonly Regex expressao=new Regex(@"^(?<u>[^\[\]\r\n]+)\[(?:(?<dom>[^\\\[\]\r\n]+)\\)?(?<conta>[^\\\[\]\r\n]+)@(?<host>[^@\[\]\\\s]+)\]$");
- bool MesmoCofre(){
- if(!preservada||Tipo!="RDP"||original.Tipo!="RDP"||!lembrar.Checked||senha.TextLength!=0)return false;
- if(original.Host!=host.Text.Trim()||original.Porta!=porta.Text.Trim())return false;
- var antes=expressao.Match(original.Usuario??"");var depois=expressao.Match(usuario.Text.Trim());
- return antes.Success&&depois.Success&&antes.Groups["host"].Value!=depois.Groups["host"].Value&&
- new[]{"u","dom","conta"}.All(k=>antes.Groups[k].Value==depois.Groups[k].Value);
- }
- void RevisarCofre(){
- bool valido=MesmoCofre();manterCofre.Visible=valido;
- if(!valido)manterCofre.Checked=false;
- }
  void LerExpressao(){
  if(sincronizando||Tipo!="RDP")return;
  sincronizando=true;
@@ -1800,12 +3366,12 @@ class Editor:Form {
  }
  internal static List<Perfil> LerModelosRdp(string path){
  var saida=new List<Perfil>();bool sessao=false;
- foreach(string linha in File.ReadLines(path,Encoding.Default)){
+ foreach(string linha in Importacao.Linhas(path,Encoding.Default)){
  if(linha.StartsWith("[")){sessao=Regex.IsMatch(linha,@"^\[Bookmarks\d*\]$");continue;}
  if(!sessao)continue;
  var m=Regex.Match(linha,@"^([^=]+)=#[^#]*#4%([^%#]+)%(\d+)%([^%#]*)(?:%|#|$)");
  if(!m.Success||!expressao.IsMatch(m.Groups[4].Value))continue;
- saida.Add(new Perfil{Tipo="RDP",Nome=m.Groups[1].Value,Host=m.Groups[2].Value,Porta=m.Groups[3].Value,Usuario=m.Groups[4].Value});
+ var perfil=new Perfil{Tipo="RDP",Nome=m.Groups[1].Value,Host=m.Groups[2].Value,Porta=m.Groups[3].Value,Usuario=m.Groups[4].Value}; Importacao.ConferirEntrada(perfil,saida.Count);perfil.Validar();saida.Add(perfil);
  }
  return saida;
  }
@@ -1845,8 +3411,8 @@ class Editor:Form {
  if(Tipo=="RDP"&&(!modeloCompleto||Regex.IsMatch(usuario.Text,@"\]\d+\s*$"))){
  Exibir("Senhasegura");throw new Exception("Complete os campos do cofre. Informe o token somente no prompt de autenticação.");
  }
- var p=new Perfil{Tipo=Tipo,Nome=nome.Text.Trim(),Grupo=grupo.Text.Trim()};
- if(original!=null&&!duplicar)p.Id=original.Id;
+ var p=new Perfil{Tipo=Tipo,Nome=nome.Text.Trim(),Grupo=Grupos.Nome(grupo.Text,perfis)};
+ if(original!=null&&!duplicar){p.Id=original.Id;p.Saltos=original.Saltos.ToList();}
  if(Tipo=="Externo"){p.Arquivo=arquivo.Text.Trim();if(p.Nome=="")p.Nome=Path.GetFileNameWithoutExtension(p.Arquivo);}
  else{
  p.Host=host.Text.Trim();p.Porta=porta.Text.Trim();p.Usuario=usuario.Text.Trim();
@@ -1855,7 +3421,7 @@ class Editor:Form {
  if(Tipo=="RDP"||Tipo=="SSH")p.Via=Gateway();
  if(Tipo=="RDP"){p.Resolucao=resolucao.SelectedIndex;p.TamanhoFixo=!ajustar.Checked;p.Reconectar=reconectar.Checked;p.CopiarRdp=copiar.Checked;p.ImprimirRdp=imprimir.Checked;}
  if(Tipo=="SSH"){
- p.CtrlH=ctrl.Checked;
+ p.X11=Tipo=="SSH"&&caixaX.Checked;p.CtrlH=ctrl.Checked;p.DesativarMonitor=!monitorPermitido.Checked;p.DesativarArquivos=!arquivosPermitidos.Checked;
  foreach(DataGridViewRow r in regras.Rows){
  string[] v=r.Cells.Cast<DataGridViewCell>().Select(c=>Convert.ToString(c.Value).Trim()).ToArray();
  if(v.All(string.IsNullOrEmpty))continue;
@@ -1876,8 +3442,7 @@ class Editor:Form {
  if(String.IsNullOrEmpty(p.Usuario))throw new Exception("Preencha o usuário para guardar a senha.");
  if(senha.TextLength>0)p.Guardar(senha.Text);
  else if(preservada&&original.Destinatario()==p.Destinatario()&&string.Equals(original.Arquivo??"",p.Arquivo??"",StringComparison.OrdinalIgnoreCase))p.Segredo=original.Segredo;
- else if(MesmoCofre()&&manterCofre.Checked&&original.Via==p.Via)p.Guardar(original.Senha());
- else{Exibir("Autenticação");senha.Focus();throw new Exception(MesmoCofre()&&original.Via==p.Via?"Confirme se deseja manter a senha do cofre ou digite outra.":"Digite a senha ou desmarque Salvar senha.");}
+ else{Exibir("Autenticação");senha.Focus();throw new Exception("Digite a senha ou desmarque Salvar senha.");}
  }else if(!conectar&&senha.TextLength>0){Exibir("Autenticação");throw new Exception("Marque Salvar senha ou escolha Salvar e conectar para usar uma vez.");}
  }
  return p;

@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
     $saida = Join-Path $PSScriptRoot 'Yumoba-v5.exe'
-    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /platform:x64 /win32icon:Yumoba.ico /target:winexe /r:System.Security.dll /out:Yumoba-v5.exe Yumoba-v5.cs
+    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /platform:x64 /win32icon:Yumoba.ico /target:winexe /r:System.Security.dll /r:System.IO.Compression.dll /r:System.Web.Extensions.dll /out:Yumoba-v5.exe Yumoba-v5.cs
     if ($LASTEXITCODE) { throw 'Falha na compilação.' }
     if ($Certificado) {
         $cert = Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Where-Object { $_.Thumbprint -eq $Certificado -and $_.HasPrivateKey -and $_.NotBefore -le (Get-Date) -and $_.NotAfter -gt (Get-Date) } | Select-Object -First 1

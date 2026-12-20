@@ -1,55 +1,175 @@
-﻿# Yumoba
+# Yumoba
 
-| Plataforma | Versão | Como usar |
-| --- | --- | --- |
-| Windows x64 | 5.8.0 | Compile com build.ps1. SSH e RDP em abas. |
-| Linux | 5.8.0 prévia | Cliente Python e pacote Debian. RDP em janela externa. |
-| macOS Intel e Apple Silicon | 5.8.0 prévia | Aplicativo com Python local. RDP em janela externa. |
+O Yumoba reúne conexões SSH, SFTP e RDP para quem administra servidores a partir do Windows, Linux ou macOS. Você pode organizar os destinos em perfis, abrir terminais em abas, transferir arquivos pelo painel SFTP e acompanhar o uso de recursos de cada servidor Linux enquanto trabalha. Ícones por protocolo e por tipo de arquivo facilitam reconhecer conexões abertas, pastas, scripts, imagens e pacotes.
 
-Leia [Instalação e testes do cliente portátil](portable/README.md) e [Revisão técnica](REVISAO.md). Os pacotes Linux e macOS ainda precisam de validação nos sistemas de destino. Use o fluxo manual “Validar cliente portátil” em Actions para executar testes com PTY em Linux e macOS. O fluxo não publica artefatos e não usa perfis reais.
+**Versão 6.13.6 · Prévia para avaliação.** Os pacotes locais desta versão ainda não têm assinatura do fornecedor. A instalação e a conexão em Linux e macOS aguardam testes nativos. Use um ambiente de teste autorizado e mantenha as proteções do sistema operacional ativas.
 
-## Windows x64
+[Escolher o pacote](#escolher-o-pacote) · [Instalar](#instalar) · [Primeira conexão](#primeira-conexão-ssh) · [Arquivos SFTP](#arquivos-sftp) · [Privacidade](#privacidade-e-backup) · [Resolver problemas](#resolver-problemas)
 
-Cliente em Windows Forms para sessões SSH e RDP em abas, com túneis e acesso ao cliente SFTP do Windows.
+## SSH em cadeia
 
-### Compilar
+Na sessão SSH, use Ctrl + Shift + J ou digite ssh usuario@destino em um prompt simples. O Yumoba abre o destino detectado na mesma aba via gateway; diagnóstico e SFTP acompanham a nova máquina. Ao encerrar o SSH interno, os painéis retornam ao host anterior. A senha digitada pode ser salva no cofre criptografado da sessão de origem após a solicitação.
 
-Execute .\build.ps1 no PowerShell com .NET Framework 4.8 instalado. O resultado é Yumoba-v5.exe. O RDP requer o controle ActiveX do Windows. Para o SSH integrado, esta versão procura libssh2-1.dll em %LOCALAPPDATA%\Programs\Git\ucrt64\bin, da instalação por usuário do Git para Windows. SFTP e alguns túneis usam o OpenSSH do Windows. As dependências externas não estão incluídas.
+No Windows, use Conectar aqui para informar ou corrigir o destino. O comando SSH simples digitado no terminal também atualiza os painéis sem confirmação adicional. Para seguir a pasta do Bash, clique com o botão direito no prompt vazio e escolha Seguir pasta do Bash no SFTP.
 
-### Usar
+No Linux e no macOS, o cliente usa OpenSSH com ProxyJump. A sincronização de diretório por OSC 7 é específica do cliente Windows.
 
-Crie uma conexão com Ctrl+N. F11 alterna a tela cheia da sessão ativa. Para sair, também é possível mover o ponteiro até o centro da borda superior ou usar Ctrl+Alt+Pause no RDP.
+## Escolher o pacote
 
-Em Sessões, escolha Importar sessões do MobaXterm e selecione um INI local confiável. O importador reconhece RDP, SSH e Bash local com Git Bash disponível. Confirme as portas, usuários e opções avançadas antes de conectar. Configure senhas e chaves separadamente. A importação não inicia conexões.
+Se o projeto estiver disponível no GitHub, consulte **Releases → Assets** na página do repositório. Se recebeu os arquivos de um administrador, peça o pacote correspondente ao seu sistema. Use apenas uma das opções abaixo. Os arquivos de código-fonte e de manutenção são destinados a desenvolvedores.
 
-Leia SECURITY.md antes de testar ou compartilhar arquivos.
+| Sistema | Arquivo da versão 6.13.6 | O que abrir |
+|---|---|---|
+| Windows x64 | `Yumoba-6.13.6-Windows-x64.zip` | Extraia e execute `Yumoba-v5.exe` |
+| Debian ou Ubuntu compatível | `yumoba_6.13.6_all.deb` | Instale o pacote pelo APT |
+| macOS Intel ou Apple Silicon | `Yumoba-6.13.6-macOS.zip` | Extraia e mova `Yumoba.app` para Aplicativos |
 
-Na primeira execução sem base própria, o aplicativo copia os perfis locais do Yumoba v6 de testes e do Conexões Livres. O perfil da v6 prevalece em caso de duplicata. As bases seguem independentes.
+Confira a procedência antes de executar qualquer arquivo. Compare o resultado do comando do seu sistema com o SHA-256 publicado por um canal confiável. Interrompa a instalação se os valores divergirem. Um arquivo de hashes recebido junto com o pacote, sozinho, não comprova quem produziu o aplicativo.
 
-### Segurança no Windows
+Se estiver atualizando, [faça uma cópia dos perfis](#privacidade-e-backup) antes de continuar.
 
-Na primeira abertura, o Yumoba converte a base da versão atual e seu backup para o formato cifrado YMB1. As versões antigas não conseguem ler esse formato. A migração não modifica as bases de origem de outras versões. Guarde qualquer cópia antiga em armazenamento protegido.
+## Instalar
 
-Acesse Ferramentas > Senha mestra para ativar, alterar ou remover a senha. Mantenha a senha em um gerenciador seguro. Consulte SECURITY.md e DEPENDENCIAS.md antes de distribuir.
+### Windows x64
 
-Para assinar, execute .\build.ps1 -Certificado <impressão digital do certificado de assinatura de código>. A chave privada permanece no repositório de certificados do usuário. A compilação comum não assina. Para distribuição, providencie também carimbo de tempo confiável.
+1. Confira se o .NET Framework 4.8 está instalado. Para SSH integrado, instale o [Git for Windows](https://gitforwindows.org/) para o usuário atual. O Yumoba procura a biblioteca em `%LOCALAPPDATA%\Programs\Git\ucrt64\bin\libssh2-1.dll`.
+2. Para SFTP e túneis externos, verifique o recurso **Cliente OpenSSH** do Windows. Para RDP, é necessário o controle da Área de Trabalho Remota do Windows.
+3. Abra o PowerShell na pasta do download e confira o arquivo.
 
-Antes de cada commit, execute .\verificar-git.ps1 e examine git diff --cached. A verificação local não substitui o recurso Push Protection do GitHub.
+```powershell
+Get-FileHash -Algorithm SHA256 .\Yumoba-6.13.6-Windows-x64.zip
+```
 
-## Entrega
+4. No Explorador de Arquivos, clique com o botão direito no ZIP, escolha **Extrair tudo** e abra `Yumoba-v5.exe`.
+5. Na primeira execução, escolha **Sim** para instalar em `%LOCALAPPDATA%\Programs\Yumoba\Yumoba-v5.exe`. Escolha **Não** para usar o aplicativo no local da extração. Nesse modo, mantenha o executável nessa pasta. Se o aplicativo detectar uma versão anterior em Documentos, confira o destino de atualização exibido.
+6. Na janela principal, abra **Ajuda → Sobre e atalhos** para conferir a versão. Em **Ferramentas → Senha mestra**, configure a proteção adicional dos perfis.
 
-Consulte [as notas e instruções de pré-lançamento](RELEASE.md). VERSION identifica a linha de produção. Mantenha desenvolvimento e testes locais fora do repositório de distribuição. Para iniciar um índice a partir de uma cópia sem histórico, use git init -b main e adicione somente os arquivos permitidos após revisão. Nunca envie o diretório pai.
+### Linux com pacotes Debian
 
-## Copiar e colar
+1. Use uma distribuição que ofereça Python 3.11 ou superior, Tk, pyte, cryptography e OpenSSH. O APT resolve as dependências do DEB. O pacote não se destina a distribuições que usam apenas RPM.
+2. Abra o terminal na pasta do download. Confira o hash e as informações do pacote.
 
-No RDP do Windows, selecione o perfil e clique em Copiar na barra. Na aba ativa salve o trabalho antes de confirmar a reconexão. Também é possível marcar a opção em Editar > Tela e dispositivos. Use Ctrl+C e Ctrl+V nos dois sentidos. O servidor pode bloquear a transferência. Habilite apenas em hosts confiáveis. Não há garantia de cópia de arquivos.
+```sh
+sha256sum yumoba_6.13.6_all.deb
+dpkg-deb --info ./yumoba_6.13.6_all.deb
+```
 
-Em SSH selecione o texto e pressione Ctrl+Shift+C. Use Ctrl+V ou Ctrl+Shift+V para colar e o menu do botão direito como alternativa. Sem seleção, Ctrl+C ainda interrompe o comando. O terminal remove quebras finais e solicita confirmação para quebras internas e tabulações. O limite é 64 KiB. No macOS use também Command+C e Command+V.
+3. Com autorização administrativa, atualize a lista de pacotes e instale o aplicativo. Leia as alterações propostas pelo APT antes de confirmar. As linhas 5 e 6 usam o mesmo lançador e não podem ser instaladas simultaneamente pelo APT.
 
-## Recursos do Windows
+```sh
+sudo apt update
+sudo apt install ./yumoba_6.13.6_all.deb
+dpkg-query -W yumoba5
+```
 
-- Cofre abre a lista de credenciais por perfil. É possível editar a autenticação ou esquecer a senha. O backup anterior pode reter o valor cifrado.
-- Ferramentas permite ativar o bloqueio de toda a sessão do Windows após dez minutos sem atividade enquanto o aplicativo estiver aberto. A opção vem desativada.
-- Sessões permite exportar e importar arquivos .ytx entre computadores Windows. Use uma senha de transferência com ao menos 12 caracteres. O arquivo não inclui senhas salvas, arquivos de chave ou aplicativos externos. Confira os campos livres, gateways e túneis. Reconfigure chaves e compartilhamento RDP depois de importar. Use um nome de arquivo novo para exportar.
-- Em Ferramentas, configure proprietário/repositório somente para um projeto público oficial no GitHub. O aplicativo consulta a última versão publicada ao iniciar e pede confirmação para abrir a página. Deixe em branco para desativar. Não são enviados perfis ou tokens e não há execução automática de downloads.
-"# Yumoba-GitHub" 
+4. Se precisar de RDP, instale FreeRDP 3 com um cliente gráfico compatível. Em distribuições que oferecem o pacote para X11 ou XWayland, use `sudo apt install freerdp3-x11`.
+5. Abra **Yumoba** pelo menu de aplicativos ou execute `yumoba` sem sudo. Na primeira abertura, crie e confirme uma senha mestra com pelo menos 12 caracteres. Ao concluir, a janela inicial deve exibir a lista de conexões.
+
+### macOS
+
+1. Instale [Python 3.11 ou superior com Tk](https://www.python.org/downloads/macos/) compatível com o Mac. No Terminal, entre na pasta do download, verifique o hash e confirme se o Python encontra o Tk.
+
+```sh
+shasum -a 256 Yumoba-6.13.6-macOS.zip
+PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" python3 -c 'import sys, tkinter; print(sys.version, tkinter.TkVersion)'
+```
+
+2. Abra o ZIP no Finder e mova **Yumoba.app** para Aplicativos. Abra o aplicativo. Se o macOS bloquear a execução, consulte o administrador ou aguarde uma distribuição assinada e notarizada.
+3. No primeiro uso, escolha **Instalar** para preparar as dependências. O aplicativo cria um ambiente em `~/Library/Application Support/Yumoba/runtime-6.13.6` e usa pip para obter pacotes binários. O preparo requer acesso à rede e pacotes compatíveis com sua arquitetura e versão do Python. **Cancelar** interrompe o preparo.
+4. Crie e confirme uma senha mestra de pelo menos 12 caracteres. A janela principal deve apresentar a lista de conexões.
+5. Para RDP, instale FreeRDP 3 com cliente SDL. O aplicativo procura executáveis em diretórios conhecidos, incluindo `/opt/homebrew/bin`, `/usr/local/bin` e `/usr/bin`.
+
+## Primeira conexão SSH
+
+Use um servidor ao qual você tenha autorização de acesso. Os valores abaixo são fictícios. Substitua-os pelos dados fornecidos pelo administrador.
+
+1. Clique em **Nova sessão** no Windows ou **+ Nova** no Linux e macOS. Selecione **SSH**.
+2. Dê um nome ao perfil, por exemplo `Laboratório`. Preencha servidor, porta e usuário. Um exemplo de formato seria `linux.example.org`, porta `22` e usuário `demo`.
+3. Se usar uma chave privada, selecione o arquivo local. Caso contrário, utilize o método de autenticação permitido pelo servidor. Mantenha credenciais fora do nome do perfil.
+4. Se o servidor não permitir coleta de métricas, desmarque a opção de monitoramento antes de conectar. No Windows, ela fica em **Terminal**. No Linux e no Mac, fica no editor do perfil SSH.
+5. Salve o perfil e abra-o com dois cliques. No primeiro acesso, compare a impressão digital da chave do servidor com o valor informado pelo administrador por outro canal. Se houver divergência, cancele.
+6. Quando o terminal abrir, execute `hostname` em um servidor Linux. Confira se o nome retornado corresponde ao servidor esperado. Para encerrar a sessão, use `exit`.
+
+### Entender o rodapé
+
+Cada aba SSH monitora o destino atual detectado na cadeia. O rodapé exibe CPU, memória, partição raiz, tráfego de rede, swap, carga média, tarefas, tempo ligado e duração da sessão. Use as setas para ver os indicadores que não cabem na janela.
+
+A coleta usa um segundo canal da conexão SSH. A cada três segundos, consulta os contadores do Linux com /proc, awk e df. CPU e rede precisam de duas amostras. Os valores percentuais recebem destaque amarelo a partir de 75% e vermelho a partir de 90%.
+
+Quando abrir outro SSH por dentro do terminal, o monitor e o SFTP acompanham esse destino e retornam ao host anterior ao sair.
+
+## Arquivos SFTP
+
+Cada aba SSH abre um navegador de arquivos no lado esquerdo. Confira o servidor indicado no cabeçalho antes de transferir. O painel usa um canal SFTP da sessão autenticada. O navegador portátil espera a autenticação SSH terminar antes de carregar; cada aba mantém seu próprio servidor e diretório. Uma conexão iniciada por dentro do terminal ou o comando cd não alteram a pasta exibida no painel.
+
+1. **Navegar** — dê dois cliques em uma pasta, cole um caminho absoluto no campo de endereço e pressione Enter ou use **↑** para subir um nível. **↻** atualiza a lista. As colunas mostram nome, tamanho e permissões em formato numérico quando fornecidas pelo servidor.
+2. **Enviar** — clique em **Enviar**, escolha um arquivo do computador e confirme o nome que ele terá na pasta remota. No Windows também é possível soltar um arquivo sobre a lista. No Linux e no Mac, arrastar para o painel depende da extensão TkDND disponível no sistema. O botão Enviar funciona sem essa extensão.
+3. **Baixar** — selecione um arquivo e clique em **Baixar**, ou dê dois cliques no arquivo. Escolha um caminho novo no computador. Não abra automaticamente conteúdo recebido de um servidor desconhecido.
+4. **Organizar** — use **+ Pasta** ou **Nova pasta** para criar um diretório. Para mudar um nome, selecione o item e clique em **Renomear**. O painel pede um nome livre. Não há opção de excluir arquivos.
+5. **Acompanhar** — confira os bytes transferidos e a barra de progresso. Use **Cancelar** e aguarde o resultado antes de fechar a aba. A operação pode aguardar uma resposta do servidor. Uma interrupção da rede pode deixar um arquivo temporário com o padrão .yumoba-*.part.
+6. **Recolher** — use o botão lateral com a ponta de seta para ganhar espaço no terminal. No Windows, o botão **SFTP** em uma aba SSH ativa também reabre o painel. Em uma janela estreita ele pode começar recolhido.
+
+A opção **Abrir navegador SFTP ao conectar** fica em **Terminal** no perfil SSH do Windows e no editor de conexões do Linux e macOS. O monitoramento tem sua própria opção. Salve e reconecte para aplicar. Desligar a visualização pela seta não encerra o canal.
+
+O navegador transfere um arquivo comum por vez e por aba. Não faz cópia recursiva, transferência direta de links simbólicos nem substituição intencional de arquivos. Listagens acima de 10.000 itens podem ser recusadas. Use o campo de endereço para abrir uma pasta menor. Nomes incompatíveis com UTF-8 ou que contenham separadores ou controles podem não aparecer.
+
+Se o servidor ou o gateway bloquear o subsistema SFTP, o terminal pode continuar funcionando. Confirme com o administrador se o perfil permite canais adicionais. Para tentar novamente, use **Atualizar**. Um perfil SFTP independente usa o cliente externo e pode solicitar outra autenticação. Os ícones do painel são desenhos originais renderizados pelo Yumoba; nenhum favicon ou pacote de ícones de terceiros é incorporado.
+
+## Outros recursos
+
+| Para fazer isto | Como usar |
+|---|---|
+| Conectar a uma área de trabalho remota | Crie um perfil RDP, informe destino, usuário e porta, geralmente 3389. Confira o certificado. No Windows a sessão abre em aba. No Linux e no Mac abre em janela do FreeRDP. |
+| Copiar texto entre máquinas | No RDP, habilite o compartilhamento somente para destinos confiáveis e reconecte. Políticas do servidor podem bloquear a transferência. |
+| Transferir arquivos | Abra a aba SSH e use o [painel de arquivos](#arquivos-sftp). No Windows, **Ferramentas → SFTP externo** mantém a opção independente. |
+| Encaminhar uma porta | Escolha um túnel local, remoto ou SOCKS5. Confirme as portas, o destino e as permissões do servidor. Feche o túnel quando terminar. |
+| Ver dois terminais lado a lado | No Windows, abra duas sessões SSH e use **Ctrl+Shift+D** para dividir ou reunir os painéis. |
+| Configurar um gateway Senhasegura | No Windows, abra o editor de RDP e use a guia **Senhasegura**. Confirme a sintaxe com o administrador da organização. Digite tokens temporários apenas no prompt de autenticação. |
+| Migrar favoritos do MobaXterm | No Windows, selecione **Sessões → Importar sessões do MobaXterm**. Escolha um INI confiável e revise os perfis importados. Configure chaves e credenciais separadamente. |
+
+No terminal SSH, use **Ctrl+Shift+C** para copiar e **Ctrl+Shift+V** para colar. No Mac, também é possível usar **Command+C** e **Command+V**. Confira o conteúdo antes de aceitar colagens multilinha. **F11** alterna a tela cheia.
+
+### Para quem vem do MobaXterm
+
+O Yumoba inclui o painel SFTP e o monitoramento por aba nos três sistemas. A edição Windows também tem editor de destinos Senhasegura. O [MobaXterm](https://mobaxterm.mobatek.net/documentation.html) oferece um servidor X integrado. O Yumoba ainda não inclui esse recurso. Veja a [comparação de arquitetura](ARQUITETURA.md).
+
+## Privacidade e backup
+
+O aplicativo não exige uma conta própria do Yumoba. Os perfis ficam no computador. As conexões usam a rede, assim como a instalação de dependências e a consulta opcional de versões no GitHub. Pastas sincronizadas por serviços de nuvem seguem as políticas desses serviços.
+
+| Plataforma | Pasta dos dados da versão 5 | Arquivos a preservar |
+|---|---|---|
+| Windows | `%LOCALAPPDATA%\Yumoba\v5` | `perfis.xml` e `perfis.xml.bak` |
+| Linux | `~/.local/share/Yumoba/v5` | `profiles.ymp` e `profiles.bak` |
+| macOS | `~/Library/Application Support/Yumoba/v5` | `profiles.ymp` e `profiles.bak` |
+
+Feche o programa e copie os dois arquivos para armazenamento protegido. Guarde também as chaves SSH em local seguro. No Windows, a proteção da base depende da conta original. No portátil, a senha mestra é obrigatória. Não há recuperação automática da senha.
+
+Para recuperar a base, preserve o arquivo atual, copie o backup para a mesma pasta com o nome do arquivo principal e reabra o aplicativo. Uma cópia antiga pode exigir a senha anterior. Os formatos do Windows e do cliente portátil são diferentes.
+
+Eventos operacionais ficam em `eventos.log` no Windows e `events.log` no portátil. Há uma cópia anterior com sufixo `.1`. Consulte a [política de segurança](SECURITY.md) para saber o que é registrado.
+
+## Atualizar ou remover
+
+- **Windows:** salve o trabalho e encerre as sessões. Abra o novo executável verificado e confirme o destino. Para avisos opcionais, use **Ferramentas → Origem das atualizações** e informe apenas um repositório confiável. A instalação remota exige assinaturas válidas com o mesmo certificado. A prévia sem assinatura exige distribuição manual verificada. Para remover, feche o programa e retire o executável e os atalhos da instalação.
+- **Linux:** instale o DEB mais recente pelo mesmo procedimento. Para remover o aplicativo, use `sudo apt remove yumoba5`.
+- **macOS:** feche o programa e substitua Yumoba.app pela versão verificada. Para desinstalar, mova o aplicativo para a Lixeira. Ambientes Python específicos de versões antigas podem permanecer na pasta de suporte.
+
+A remoção do aplicativo preserva os perfis. Antes de voltar para uma versão anterior, confirme se ela consegue ler a base atual e mantenha o backup correspondente.
+
+## Resolver problemas
+
+| Sintoma | Como proceder |
+|---|---|
+| A biblioteca SSH não foi encontrada no Windows | Confirme a instalação por usuário do Git e o caminho da DLL indicado acima. Não baixe DLLs avulsas. |
+| A chave do servidor mudou | Interrompa o acesso e peça confirmação ao administrador. Preserve o registro de confiança até entender a alteração. |
+| O terminal abre, mas as métricas não aparecem | Confira a preferência do perfil e aguarde duas amostras. Verifique com o administrador se o destino é Linux e permite canais adicionais e comandos de coleta. |
+| RDP não abre no Linux ou no Mac | Confira a presença do FreeRDP 3, a interface gráfica compatível e o certificado do servidor. |
+| A preparação do Mac falhou | Revise a versão do Python, o Tk, o acesso ao repositório de pacotes e a disponibilidade de dependências para a arquitetura. |
+| A atualização foi recusada | Preserve a instalação atual. Confira versão, editor e certificado com quem distribuiu o pacote. |
+
+## Suporte e desenvolvimento
+
+Ao relatar um problema, informe a versão, o sistema, a tarefa executada e a mensagem de erro sem dados privados. Para questões de segurança, siga as [orientações de relato reservado](SECURITY.md).
+
+Para compilar ou revisar o projeto, consulte [dependências](DEPENDENCIAS.md), [cliente portátil](portable/README.md), [procedimento de distribuição](RELEASE.md) e [revisão de segurança](REVISAO.md).

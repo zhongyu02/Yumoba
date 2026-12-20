@@ -13,6 +13,32 @@ EXAMPLE = dict(type="SSH", name="Exemplo", user="qa", host="host.invalid", port=
 
 
 class Tests(unittest.TestCase):
+    def test_jump_without_echo(self):
+        from types import SimpleNamespace
+        from terminal import Terminal
+        jumps, writes = [], []
+        t = SimpleNamespace(jump_input="", jump=lambda line: jumps.append(line) or True,
+                            write_bytes=writes.append)
+        t.track_jump = lambda value: Terminal.track_jump(t, value)
+        enter = SimpleNamespace(keysym="Return", char="\\r")
+        for text in ("ssh qa@node.invalid", "echo ssh fake.invalid", " ssh -p 2222 qa@node.invalid"):
+            for c in text:
+                Terminal.send(t, SimpleNamespace(keysym=c,char=c))
+            Terminal.send(t, enter)
+        self.assertEqual(jumps, ["ssh qa@node.invalid", "ssh -p 2222 qa@node.invalid"])
+
+    def test_jump_chain(self):
+        from core import jump_profile, jump_args
+        first = jump_profile("ssh -X -p 2222 adm@node.invalid", EXAMPLE)
+        second = jump_profile("ssh backup.invalid", first)
+        self.assertIn("-X", jump_args(first))
+        self.assertNotIn("-X", jump_args(second))
+        self.assertEqual(jump_args(second)[2], "qa@host.invalid:22,adm@node.invalid:2222")
+        self.assertNotIn("listen", first)
+        for bad in ("ssh -p 0 a", "ssh abc; echo test", "ssh -oProxyCommand=x target"):
+            with self.assertRaises(ValueError):
+                jump_profile(bad, EXAMPLE)
+
     def test_commands(self):
         for t, flag in zip(TYPES, ("-L", "-P", "/cert:deny", "-L", "-R", "-D")):
             args = command(dict(EXAMPLE, type=t))
@@ -31,7 +57,7 @@ class Tests(unittest.TestCase):
     def test_clipboard(self):
         from terminal import paste_text
         self.assertIn("-clipboard", command(dict(EXAMPLE, type="RDP")))
-        self.assertIn("+clipboard", command(dict(EXAMPLE, type="RDP", clipboard=True)))
+        self.assertIn("/clipboard:direction-to:all,files-to:off", command(dict(EXAMPLE, type="RDP", clipboard=True)))
         self.assertEqual(paste_text("olá\r\n", lambda: False), "olá".encode())
         self.assertEqual(paste_text("um\ndois", lambda: False), b"")
         self.assertEqual(paste_text("um\ndois", lambda: True), b"um\rdois")
@@ -56,6 +82,7 @@ class Tests(unittest.TestCase):
             folder = Path.cwd() / os.urandom(12).hex()
             folder.mkdir(mode=0o750)
             cleanup.callback(folder.rmdir)
+            cleanup.callback((folder/"events.log").unlink, missing_ok=True)
             for ext in ('bak','ymp','lock'):
                 cleanup.callback((folder/('qa.'+ext)).unlink, missing_ok=True)
             f = Path(folder)/"qa.ymp"
@@ -66,6 +93,11 @@ class Tests(unittest.TestCase):
             other = Vault(f, pwd)
             self.assertEqual(other.items, [EXAMPLE])
             v.save([])
+            history = list(folder.glob("qa.ymp.history.*.bak"))
+            for item in history:
+                cleanup.callback(item.unlink, missing_ok=True)
+            self.assertEqual(len(history), 1)
+            self.assertEqual(history[0].read_bytes(), before)
             self.assertEqual(v.backup.read_bytes(), before)
             self.assertNotIn(b"host.invalid", before)
             with self.assertRaises(ValueError):
@@ -78,6 +110,30 @@ class Tests(unittest.TestCase):
             f.unlink()
             with self.assertRaises(ValueError):
                 Vault(f, pwd)
+
+    def test_policy(self):
+        from core import monitor_allowed, event
+        self.assertTrue(monitor_allowed(EXAMPLE))
+        self.assertFalse(monitor_allowed(dict(EXAMPLE, monitor=False)))
+        for kind in ("SFTP", "RDP", "Remoto", "SOCKS5", "Local"):
+            self.assertFalse(monitor_allowed(dict(EXAMPLE, type=kind, monitor=True)))
+        for field in ("name", "user", "host"):
+            with self.assertRaises(ValueError):
+                command(dict(EXAMPLE, **{field:"X"*513}))
+        folder = Path.cwd() / os.urandom(12).hex()
+        folder.mkdir(mode=0o750)
+        self.addCleanup(folder.rmdir)
+        log = folder / "events.log"
+        self.addCleanup(log.unlink, missing_ok=True)
+        self.addCleanup((folder / "events.log.1").unlink, missing_ok=True)
+        event("host.invalid", folder)
+        self.assertFalse(log.exists())
+        event("profiles_saved", folder)
+        self.assertNotIn("host.invalid", log.read_text())
+        log.write_bytes(b"x"*131072)
+        event("rdp_error", folder)
+        self.assertTrue((folder / "events.log.1").exists())
+        self.assertIn("rdp_error", log.read_text())
 
     def test_form(self):
         import tkinter as tk
@@ -106,6 +162,11 @@ class Tests(unittest.TestCase):
         with patch("yumoba.messagebox.askyesno", return_value=True):
             view.delete()
         self.assertEqual(view.vault.items, [])
+        view.vault.items = [dict(EXAMPLE, type="RDP"), EXAMPLE]
+        with patch("yumoba.messagebox.askyesnocancel", return_value=True):
+            view.clipboard_rdp()
+        self.assertTrue(view.vault.items[0]["clipboard"])
+        self.assertNotIn("clipboard", view.vault.items[1])
 
     @unittest.skipUnless(os.name == "posix", "Requer PTY POSIX e pyte")
     def test_pty(self):
