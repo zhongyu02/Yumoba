@@ -8,6 +8,8 @@ try {
     if ($LASTEXITCODE) { throw 'Revise as mudanças fora do índice.' }
     $versao=(Get-Content VERSION -Raw).Trim()
     if ($versao -notmatch '^6\.\d+\.\d+$') { throw 'Versão inválida.' }
+    & .\build-v6.ps1
+    if ($LASTEXITCODE) { throw 'Falha ao criar o executável Windows v6.' }
     $opcoes=@{}
     if ($Certificado) { $opcoes.Certificado=$Certificado }
     & .\build.ps1 @opcoes
@@ -36,14 +38,15 @@ try {
     $dir=Join-Path $PSScriptRoot "Instaladores"
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
     $win="Yumoba-$versao-Windows-x64.zip"
-    Compress-Archive -LiteralPath 'Yumoba-v5.exe' -DestinationPath (Join-Path $dir $win) -Force
+    Compress-Archive -LiteralPath 'Yumoba-v6.exe','Assets' -DestinationPath (Join-Path $dir $win) -Force
     $files=@($win,"Yumoba-$versao-macOS.zip","yumoba_$($versao)_all.deb")
     foreach ($name in $files[1..2]) { Copy-Item -LiteralPath "portable\dist\$name" -Destination $dir -Force }
     $arquivo=[IO.Compression.ZipFile]::OpenRead((Join-Path $dir $win))
     try {
-        if ($arquivo.Entries.Count -ne 1 -or $arquivo.Entries[0].FullName -cne 'Yumoba-v5.exe') {throw 'Conteúdo inesperado no pacote Windows.'}
-        $stream=$arquivo.Entries[0].Open()
-        try {if ((Get-FileHash -InputStream $stream).Hash -ne (Get-FileHash -LiteralPath .\Yumoba-v5.exe).Hash) {throw 'Binário divergente.'}}
+        $exe=$arquivo.Entries | Where-Object FullName -eq 'Yumoba-v6.exe'
+        if (!$exe -or $arquivo.Entries.Count -ne ((Get-ChildItem Assets -File).Count + 1)) {throw 'Conteúdo inesperado no pacote Windows.'}
+        $stream=$exe.Open()
+        try {if ((Get-FileHash -InputStream $stream).Hash -ne (Get-FileHash -LiteralPath .\Yumoba-v6.exe).Hash) {throw 'Binário divergente.'}}
         finally {$stream.Dispose()}
     } finally {$arquivo.Dispose()}
     Copy-Item -LiteralPath RELEASE.md -Destination $dir -Force

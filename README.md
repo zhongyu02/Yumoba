@@ -2,7 +2,7 @@
 
 O Yumoba reúne conexões SSH, SFTP e RDP para quem administra servidores a partir do Windows, Linux ou macOS. Você pode organizar os destinos em perfis, abrir terminais em abas, transferir arquivos pelo painel SFTP e acompanhar o uso de recursos de cada servidor Linux enquanto trabalha. Ícones por protocolo e por tipo de arquivo facilitam reconhecer conexões abertas, pastas, scripts, imagens e pacotes.
 
-**Versão 6.13.6 · Prévia para avaliação.** Os pacotes locais desta versão ainda não têm assinatura do fornecedor. A instalação e a conexão em Linux e macOS aguardam testes nativos. Use um ambiente de teste autorizado e mantenha as proteções do sistema operacional ativas.
+**Versão 6.13.6.** O pacote Windows inclui o cliente nativo Yumoba v6. Os pacotes Linux e macOS incluem o cliente portátil. Os executáveis são compilados localmente e não têm assinatura de fornecedor.
 
 [Escolher o pacote](#escolher-o-pacote) · [Instalar](#instalar) · [Primeira conexão](#primeira-conexão-ssh) · [Arquivos SFTP](#arquivos-sftp) · [Privacidade](#privacidade-e-backup) · [Resolver problemas](#resolver-problemas)
 
@@ -20,7 +20,7 @@ Se o projeto estiver disponível no GitHub, consulte **Releases → Assets** na 
 
 | Sistema | Arquivo da versão 6.13.6 | O que abrir |
 |---|---|---|
-| Windows x64 | `Yumoba-6.13.6-Windows-x64.zip` | Extraia e execute `Yumoba-v5.exe` |
+| Windows x64 | `Yumoba-6.13.6-Windows-x64.zip` | Extraia a pasta inteira e execute `Yumoba-v6.exe` |
 | Debian ou Ubuntu compatível | `yumoba_6.13.6_all.deb` | Instale o pacote pelo APT |
 | macOS Intel ou Apple Silicon | `Yumoba-6.13.6-macOS.zip` | Extraia e mova `Yumoba.app` para Aplicativos |
 
@@ -40,8 +40,8 @@ Se estiver atualizando, [faça uma cópia dos perfis](#privacidade-e-backup) ant
 Get-FileHash -Algorithm SHA256 .\Yumoba-6.13.6-Windows-x64.zip
 ```
 
-4. No Explorador de Arquivos, clique com o botão direito no ZIP, escolha **Extrair tudo** e abra `Yumoba-v5.exe`.
-5. Na primeira execução, escolha **Sim** para instalar em `%LOCALAPPDATA%\Programs\Yumoba\Yumoba-v5.exe`. Escolha **Não** para usar o aplicativo no local da extração. Nesse modo, mantenha o executável nessa pasta. Se o aplicativo detectar uma versão anterior em Documentos, confira o destino de atualização exibido.
+4. No Explorador de Arquivos, clique com o botão direito no ZIP, escolha **Extrair tudo** e abra `Yumoba-v6.exe`. Mantenha a pasta `Assets` ao lado do executável.
+5. O Yumoba v6 é o cliente Windows nativo. Ele usa perfis locais protegidos pelo Windows e não importa arquivos de sessão incluídos no pacote.
 6. Na janela principal, abra **Ajuda → Sobre e atalhos** para conferir a versão. Em **Ferramentas → Senha mestra**, configure a proteção adicional dos perfis.
 
 ### Linux com pacotes Debian

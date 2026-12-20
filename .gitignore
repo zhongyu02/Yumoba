@@ -4,6 +4,17 @@
 !/portable/
 !/.gitignore
 !/Yumoba-v5.cs
+!/Yumoba-v6.cs
+!/Yumoba-v6.exe
+!/Assets/
+!/Assets/Icon-*.png
+!/Assets/OpenSans-Regular.ttf
+!/Assets/OpenSans-Bold.ttf
+!/Assets/OpenSans-OFL.txt
+!/Assets/JetBrainsMono.ttf
+!/Assets/JetBrainsMono-OFL.txt
+!/Assets/Tux-attribution.txt
+!/Assets/Yumoba.ico
 !/Yumoba.ico
 !/RdpClipboardQA.cs
 !/RdpQA.cs
@@ -11,6 +22,7 @@
 !/README.md
 !/SECURITY.md
 !/build.ps1
+!/build-v6.ps1
 !/verificar-git.ps1
 !/DEPENDENCIAS.md
 !/REVISAO.md

@@ -2,11 +2,15 @@
 
 ## Alterações
 
-- A cadeia SSH atualiza diagnóstico e navegador SFTP para o host de destino na mesma aba.
-- Senhas solicitadas por SSH podem ser salvas no cofre criptografado da sessão de origem e reutilizadas quando a impressão digital corresponder.
-- O monitor apresenta RAM e swap em GB, usuário conectado, hostname e volumes /u01 e /u02 quando disponíveis.
-- Os painéis SFTP acompanham o host conectado e retornam ao anterior ao encerrar o salto.
+- Windows: cliente nativo com moldura escura, arraste e encaixe da janela no topo do monitor, mantendo o redimensionamento pelas bordas e cantos.
+- Windows: Open Sans, ícone Yumoba, Tux para SSH e Windows para RDP.
+- Linux e macOS: cliente portátil com terminal SSH, SFTP, túnel e monitoramento de recursos.
+- Os pacotes não incluem perfis, sessões, senhas, chaves ou dados de execução.
 
 ## Validação
 
-Os testes portáteis executados no Windows passaram. A validação nativa e os testes em servidores reais dependem de Linux/macOS e dos servidores de destino. O executável Windows local foi compilado sem assinatura de fornecedor.
+O cliente Windows foi compilado localmente e o pacote inclui somente o executável e recursos públicos. A validação interativa da interface ocorreu em Desenvolvimento. Os testes portáteis rodam no fluxo de preparação de release; os testes em servidores reais seguem dependentes de ambientes de destino autorizados.
+
+## Integridade
+
+Compare o SHA-256 do pacote do seu sistema com `SHA256SUMS.txt`. Os binários são compilados localmente e não têm assinatura de fornecedor.

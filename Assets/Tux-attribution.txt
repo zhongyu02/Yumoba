@@ -1,0 +1,2 @@
+﻿Tux.png (Linux mascot): artwork by Larry Ewing. The GIMP is credited in the source notice. Wikimedia Commons, File:Tux.png: https://commons.wikimedia.org/wiki/File:Tux.png
+The source permits reuse with attribution to Larry Ewing and The GIMP.
