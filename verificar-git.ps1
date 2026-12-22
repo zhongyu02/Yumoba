@@ -8,8 +8,20 @@ try {
     $assets = @(Get-ChildItem -LiteralPath 'Assets' -File | ForEach-Object { $_.Name })
     if ($assets | Where-Object { $_ -notlike 'Icon-*.png' -and $_ -notin $assetsPermitidos }) { throw 'Arquivo de recurso não previsto.' }
     $permitidos += @($assets | ForEach-Object { 'Assets/' + $_ })
+    $pacotes = @{
+        'Instaladores/Yumoba-6.13.6-macOS.zip' = '4a70f2738c0d3fa8a5e79ac1ca176d261b6a3ddc195facb4330b69ae8e730eb3'
+        'Instaladores/yumoba_6.13.6_all.deb' = '9d6169d277bd72da09e605c971d89d5cec19bf34a19255786ae4ddadfe12b1e8'
+    }
+    $permitidos += @($pacotes.Keys)
     if (Compare-Object -CaseSensitive $permitidos $arquivos) { throw 'Há um arquivo não previsto ou ausente no índice.' }
     foreach ($nome in $arquivos) {
+        if ($pacotes.ContainsKey($nome)) {
+            $hash = (Get-FileHash -LiteralPath $nome -Algorithm SHA256 -ErrorAction Stop).Hash
+            if ($hash -ne $pacotes[$nome] -or (git hash-object $nome) -ne (git rev-parse ":$nome")) {
+                throw "Revise o pacote e o SHA-256 de $nome."
+            }
+            continue
+        }
         if ($nome -eq 'Yumoba.ico') {
             $icone = Get-FileHash -LiteralPath $nome -Algorithm SHA256
             if ($icone.Hash -ne '1BE53878CD2EB0A54616643C9AB9BD5CAF455A3F37B79D91CC27D98FB26EE4E8' -or (git hash-object $nome) -ne (git rev-parse ":$nome")) { throw 'Revise a alteração do ícone.' }

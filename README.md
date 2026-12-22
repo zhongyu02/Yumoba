@@ -6,6 +6,8 @@ O Yumoba reúne conexões SSH, SFTP e RDP para quem administra servidores a part
 
 [Escolher o pacote](#escolher-o-pacote) · [Instalar](#instalar) · [Primeira conexão](#primeira-conexão-ssh) · [Arquivos SFTP](#arquivos-sftp) · [Privacidade](#privacidade-e-backup) · [Resolver problemas](#resolver-problemas)
 
+**Instalação** · [Windows](#windows-x64) · [Linux](#linux-com-pacotes-debian) · [macOS](#macos) · [Primeira conexão](#primeira-conexão-ssh)
+
 ## SSH em cadeia
 
 Na sessão SSH, use Ctrl + Shift + J ou digite ssh usuario@destino em um prompt simples. O Yumoba abre o destino detectado na mesma aba via gateway; diagnóstico e SFTP acompanham a nova máquina. Ao encerrar o SSH interno, os painéis retornam ao host anterior. A senha digitada pode ser salva no cofre criptografado da sessão de origem após a solicitação.
@@ -16,13 +18,22 @@ No Linux e no macOS, o cliente usa OpenSSH com ProxyJump. A sincronização de d
 
 ## Escolher o pacote
 
-Se o projeto estiver disponível no GitHub, consulte **Releases → Assets** na página do repositório. Se recebeu os arquivos de um administrador, peça o pacote correspondente ao seu sistema. Use apenas uma das opções abaixo. Os arquivos de código-fonte e de manutenção são destinados a desenvolvedores.
+Para Linux e macOS, clique no nome do pacote na tabela. No GitHub, escolha **Download raw file** na página do arquivo. Se você já tem uma cópia do repositório, abra a pasta `Instaladores`. Para Windows, procure o ZIP em **Releases → Assets** ou solicite-o ao administrador.
 
 | Sistema | Arquivo da versão 6.13.6 | O que abrir |
 |---|---|---|
 | Windows x64 | `Yumoba-6.13.6-Windows-x64.zip` | Extraia a pasta inteira e execute `Yumoba-v6.exe` |
-| Debian ou Ubuntu compatível | `yumoba_6.13.6_all.deb` | Instale o pacote pelo APT |
-| macOS Intel ou Apple Silicon | `Yumoba-6.13.6-macOS.zip` | Extraia e mova `Yumoba.app` para Aplicativos |
+| Debian ou Ubuntu compatível | [yumoba_6.13.6_all.deb](Instaladores/yumoba_6.13.6_all.deb) | Instale o pacote pelo APT |
+| macOS Intel ou Apple Silicon | [Yumoba-6.13.6-macOS.zip](Instaladores/Yumoba-6.13.6-macOS.zip) | Extraia e mova `Yumoba.app` para Aplicativos |
+
+### Conferir os arquivos
+
+Os valores abaixo correspondem aos pacotes portáteis desta revisão. A instalação em Linux e macOS ainda aguarda validação nos próprios sistemas.
+
+```text
+4a70f2738c0d3fa8a5e79ac1ca176d261b6a3ddc195facb4330b69ae8e730eb3  Yumoba-6.13.6-macOS.zip
+9d6169d277bd72da09e605c971d89d5cec19bf34a19255786ae4ddadfe12b1e8  yumoba_6.13.6_all.deb
+```
 
 Confira a procedência antes de executar qualquer arquivo. Compare o resultado do comando do seu sistema com o SHA-256 publicado por um canal confiável. Interrompa a instalação se os valores divergirem. Um arquivo de hashes recebido junto com o pacote, sozinho, não comprova quem produziu o aplicativo.
 
@@ -30,11 +41,13 @@ Se estiver atualizando, [faça uma cópia dos perfis](#privacidade-e-backup) ant
 
 ## Instalar
 
+Siga apenas a seção do seu sistema. Execute os comandos um por vez e pare se aparecer um erro. Nos exemplos, os arquivos estão em `Downloads`. Se você clonou o projeto, abra o terminal em `Instaladores` e pule o comando `cd`.
+
 ### Windows x64
 
 1. Confira se o .NET Framework 4.8 está instalado. Para SSH integrado, instale o [Git for Windows](https://gitforwindows.org/) para o usuário atual. O Yumoba procura a biblioteca em `%LOCALAPPDATA%\Programs\Git\ucrt64\bin\libssh2-1.dll`.
 2. Para SFTP e túneis externos, verifique o recurso **Cliente OpenSSH** do Windows. Para RDP, é necessário o controle da Área de Trabalho Remota do Windows.
-3. Abra o PowerShell na pasta do download e confira o arquivo.
+3. No Explorador de Arquivos, abra a pasta do download. Digite `powershell` na barra de endereço e pressione **Enter**. Execute o comando abaixo e compare o campo `Hash` com o valor fornecido pelo distribuidor do ZIP Windows.
 
 ```powershell
 Get-FileHash -Algorithm SHA256 .\Yumoba-6.13.6-Windows-x64.zip
@@ -50,34 +63,40 @@ Get-FileHash -Algorithm SHA256 .\Yumoba-6.13.6-Windows-x64.zip
 2. Abra o terminal na pasta do download. Confira o hash e as informações do pacote.
 
 ```sh
+cd "$HOME/Downloads"
 sha256sum yumoba_6.13.6_all.deb
 dpkg-deb --info ./yumoba_6.13.6_all.deb
 ```
 
-3. Com autorização administrativa, atualize a lista de pacotes e instale o aplicativo. Leia as alterações propostas pelo APT antes de confirmar. As linhas 5 e 6 usam o mesmo lançador e não podem ser instaladas simultaneamente pelo APT.
+3. Compare a primeira saída com o [SHA-256 do DEB](#conferir-os-arquivos). No resultado de `dpkg-deb`, procure `Package: yumoba6`, `Version: 6.13.6-1` e `Architecture: all`. A indicação `all` significa que o pacote contém scripts. Sua distribuição ainda precisa oferecer as bibliotecas exigidas.
+4. Com autorização administrativa, atualize a lista de pacotes e instale o aplicativo. Leia as alterações propostas pelo APT antes de confirmar. As linhas 5 e 6 usam o mesmo lançador e não podem ser instaladas simultaneamente pelo APT.
 
 ```sh
 sudo apt update
 sudo apt install ./yumoba_6.13.6_all.deb
-dpkg-query -W yumoba5
+dpkg-query -W yumoba6
 ```
 
-4. Se precisar de RDP, instale FreeRDP 3 com um cliente gráfico compatível. Em distribuições que oferecem o pacote para X11 ou XWayland, use `sudo apt install freerdp3-x11`.
-5. Abra **Yumoba** pelo menu de aplicativos ou execute `yumoba` sem sudo. Na primeira abertura, crie e confirme uma senha mestra com pelo menos 12 caracteres. Ao concluir, a janela inicial deve exibir a lista de conexões.
+5. A consulta deve mostrar `yumoba6` e `6.13.6-1`. O prefixo `./` indica um arquivo local. Se o APT não encontrar o DEB, confira a pasta com `pwd` e o nome com `ls *.deb`. Se faltarem dependências, confira as versões disponíveis com `apt policy python3 python3-tk python3-cryptography python3-pyte openssh-client`. Evite forçar a instalação.
+6. Se precisar de RDP, instale FreeRDP 3 com um cliente gráfico compatível. Em distribuições que oferecem o pacote para X11 ou XWayland, use `sudo apt install freerdp3-x11`.
+7. Abra **Yumoba** pelo menu de aplicativos ou execute `yumoba` sem sudo. Na primeira abertura, crie e confirme uma senha mestra com pelo menos 12 caracteres. Ao concluir, a janela inicial deve exibir a lista de conexões.
 
 ### macOS
 
 1. Instale [Python 3.11 ou superior com Tk](https://www.python.org/downloads/macos/) compatível com o Mac. No Terminal, entre na pasta do download, verifique o hash e confirme se o Python encontra o Tk.
 
 ```sh
+cd "$HOME/Downloads"
 shasum -a 256 Yumoba-6.13.6-macOS.zip
-PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" python3 -c 'import sys, tkinter; print(sys.version, tkinter.TkVersion)'
+PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" python3 -I -c 'import sys, tkinter; print(sys.version, tkinter.TkVersion)'
 ```
 
-2. Abra o ZIP no Finder e mova **Yumoba.app** para Aplicativos. Abra o aplicativo. Se o macOS bloquear a execução, consulte o administrador ou aguarde uma distribuição assinada e notarizada.
-3. No primeiro uso, escolha **Instalar** para preparar as dependências. O aplicativo cria um ambiente em `~/Library/Application Support/Yumoba/runtime-6.13.6` e usa pip para obter pacotes binários. O preparo requer acesso à rede e pacotes compatíveis com sua arquitetura e versão do Python. **Cancelar** interrompe o preparo.
-4. Crie e confirme uma senha mestra de pelo menos 12 caracteres. A janela principal deve apresentar a lista de conexões.
-5. Para RDP, instale FreeRDP 3 com cliente SDL. O aplicativo procura executáveis em diretórios conhecidos, incluindo `/opt/homebrew/bin`, `/usr/local/bin` e `/usr/bin`.
+2. Compare o primeiro resultado com o [SHA-256 do ZIP](#conferir-os-arquivos). O segundo comando deve mostrar a versão do Python (3.11 ou posterior) e a do Tk. Se aparecer `No module named '_tkinter'`, instale uma distribuição de Python com Tk e repita a verificação. O comando usa os mesmos diretórios de busca do aplicativo.
+3. No Finder, clique duas vezes no ZIP. Arraste **Yumoba.app** para **Aplicativos**. Abra a cópia em **Aplicativos** com dois cliques. Se o macOS bloquear a execução, consulte o administrador ou aguarde uma distribuição assinada e notarizada.
+4. No primeiro uso, escolha **Instalar** para preparar as dependências. O aplicativo cria um ambiente em `~/Library/Application Support/Yumoba/runtime-6.13.6` e usa pip para obter pacotes binários. O preparo requer acesso à rede e pacotes compatíveis com sua arquitetura e versão do Python. **Cancelar** interrompe o preparo.
+5. Se o preparo falhar, confira o acesso à internet e repita o teste do Python. Para ver detalhes, abra o Terminal e execute `/Applications/Yumoba.app/Contents/MacOS/Yumoba`. Se precisar de ajuda, informe o erro sem incluir dados pessoais.
+6. Crie e confirme uma senha mestra de pelo menos 12 caracteres. A janela principal deve apresentar a lista de conexões.
+7. Para RDP, instale FreeRDP 3 com cliente SDL. O aplicativo procura executáveis em diretórios conhecidos, incluindo `/opt/homebrew/bin`, `/usr/local/bin` e `/usr/bin`.
 
 ## Primeira conexão SSH
 
@@ -152,7 +171,7 @@ Eventos operacionais ficam em `eventos.log` no Windows e `events.log` no portát
 ## Atualizar ou remover
 
 - **Windows:** salve o trabalho e encerre as sessões. Abra o novo executável verificado e confirme o destino. Para avisos opcionais, use **Ferramentas → Origem das atualizações** e informe apenas um repositório confiável. A instalação remota exige assinaturas válidas com o mesmo certificado. A prévia sem assinatura exige distribuição manual verificada. Para remover, feche o programa e retire o executável e os atalhos da instalação.
-- **Linux:** instale o DEB mais recente pelo mesmo procedimento. Para remover o aplicativo, use `sudo apt remove yumoba5`.
+- **Linux:** instale o DEB mais recente pelo mesmo procedimento. Para remover o aplicativo, use `sudo apt remove yumoba6`.
 - **macOS:** feche o programa e substitua Yumoba.app pela versão verificada. Para desinstalar, mova o aplicativo para a Lixeira. Ambientes Python específicos de versões antigas podem permanecer na pasta de suporte.
 
 A remoção do aplicativo preserva os perfis. Antes de voltar para uma versão anterior, confirme se ela consegue ler a base atual e mantenha o backup correspondente.
