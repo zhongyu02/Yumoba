@@ -52,7 +52,6 @@ class SftpQA{
     t.Escrever("demo@linux:~$ ");
     if(f==window){
      Check(pane.Bottom<=f.Controls["MonitorSSH"].Top);
-     using(var bmp=new Bitmap(f.ClientSize.Width,f.ClientSize.Height)){f.DrawToBitmap(bmp,new Rectangle(Point.Empty,bmp.Size));bmp.Save("painel-qa.png");}
     }else Check(f.Controls["MonitorSSH"]==null);
     int w=t.Width;((Button)f.Controls["ToggleSFTP"]).PerformClick();Application.DoEvents();
     Check(!pane.Visible&&t.Width>w);t.ShowFiles();Application.DoEvents();

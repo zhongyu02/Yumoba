@@ -3,7 +3,6 @@
 !/.github/workflows/
 !/portable/
 !/.gitignore
-!/Yumoba-v5.cs
 !/Yumoba-v6.cs
 !/Yumoba-v6.exe
 !/Assets/
@@ -18,11 +17,9 @@
 !/Assets/Yumoba-logo.png
 !/Yumoba.ico
 !/RdpClipboardQA.cs
-!/RdpQA.cs
 !/SftpQA.cs
 !/README.md
 !/SECURITY.md
-!/build.ps1
 !/build-v6.ps1
 !/verificar-git.ps1
 !/DEPENDENCIAS.md
@@ -45,6 +42,11 @@
 !/portable/test_sftp.py
 !/portable/test_monitor.py
 
+!/Assets/Bootstrap-Icons-LICENSE.txt
+!/Assets/Yumoba-logo.icns
+!/portable/yumoba_ui.py
 !/Instaladores/
-!/Instaladores/Yumoba-6.13.6-macOS.zip
-!/Instaladores/yumoba_6.13.6_all.deb
+!/Instaladores/SHA256SUMS.txt
+!/Instaladores/Yumoba-6.13.7-Windows-x64.zip
+!/Instaladores/Yumoba-6.13.7-macOS.zip
+!/Instaladores/yumoba_6.13.7_all.deb

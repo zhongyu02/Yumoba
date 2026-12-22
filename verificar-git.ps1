@@ -3,14 +3,22 @@ Push-Location $PSScriptRoot
 try {
     $arquivos = @(git ls-files --cached)
     if ($LASTEXITCODE -or !$arquivos.Count) { throw 'Índice Git indisponível ou vazio.' }
-    $permitidos = @('.gitignore','Yumoba-v5.cs','Yumoba-v6.cs','Yumoba-v6.exe','Yumoba.ico','README.md','SECURITY.md','RdpClipboardQA.cs','RdpQA.cs','SftpQA.cs','build.ps1','build-v6.ps1','verificar-git.ps1','DEPENDENCIAS.md','REVISAO.md','ARQUITETURA.md','.github/workflows/native.yml','portable/core.py','portable/monitor.py','portable/sftp_browser.py','portable/test_sftp.py','portable/test_monitor.py','portable/terminal.py','portable/yumoba.py','portable/package.py','portable/test_portable.py','portable/requirements.txt','portable/README.md','VERSION','RELEASE.md','preparar-release.ps1')
-    $assetsPermitidos = @('OpenSans-Regular.ttf','OpenSans-Bold.ttf','OpenSans-OFL.txt','JetBrainsMono.ttf','JetBrainsMono-OFL.txt','Tux-attribution.txt','Yumoba.ico','Yumoba-logo.png')
+    $permitidos = @('.gitignore','Yumoba-v6.cs','Yumoba-v6.exe','Yumoba.ico','README.md','SECURITY.md','RdpClipboardQA.cs','SftpQA.cs','build-v6.ps1','verificar-git.ps1','DEPENDENCIAS.md','REVISAO.md','ARQUITETURA.md','.github/workflows/native.yml','portable/core.py','portable/yumoba_ui.py','Instaladores/SHA256SUMS.txt','portable/monitor.py','portable/sftp_browser.py','portable/test_sftp.py','portable/test_monitor.py','portable/terminal.py','portable/yumoba.py','portable/package.py','portable/test_portable.py','portable/requirements.txt','portable/README.md','VERSION','RELEASE.md','preparar-release.ps1')
+    $assetsPermitidos = @('Bootstrap-Icons-LICENSE.txt','Yumoba-logo.icns','OpenSans-Regular.ttf','OpenSans-Bold.ttf','OpenSans-OFL.txt','JetBrainsMono.ttf','JetBrainsMono-OFL.txt','Tux-attribution.txt','Yumoba.ico','Yumoba-logo.png')
     $assets = @(Get-ChildItem -LiteralPath 'Assets' -File | ForEach-Object { $_.Name })
     if ($assets | Where-Object { $_ -notlike 'Icon-*.png' -and $_ -notin $assetsPermitidos }) { throw 'Arquivo de recurso não previsto.' }
     $permitidos += @($assets | ForEach-Object { 'Assets/' + $_ })
-    $pacotes = @{
-        'Instaladores/Yumoba-6.13.6-macOS.zip' = '4a70f2738c0d3fa8a5e79ac1ca176d261b6a3ddc195facb4330b69ae8e730eb3'
-        'Instaladores/yumoba_6.13.6_all.deb' = '9d6169d277bd72da09e605c971d89d5cec19bf34a19255786ae4ddadfe12b1e8'
+    $versao=(Get-Content -LiteralPath VERSION -Raw).Trim()
+    if ($versao -notmatch '^6\.\d+\.\d+$') {throw 'Versão inválida.'}
+    $pacotes = @{}
+    $nomes = @("Yumoba-$versao-Windows-x64.zip","Yumoba-$versao-macOS.zip","yumoba_$($versao)_all.deb")
+    foreach ($linha in Get-Content -LiteralPath Instaladores/SHA256SUMS.txt) {
+        if ($linha -notmatch '^([a-f0-9]{64})  (.+)$' -or $Matches[2] -cnotin $nomes) {throw 'Manifesto inválido.'}
+        $pacotes['Instaladores/'+$Matches[2]]=$Matches[1]
+    }
+    if ($pacotes.Count -ne 3) {throw 'Exigem-se três pacotes.'}
+    foreach ($controle in 'VERSION','Instaladores/SHA256SUMS.txt') {
+        if ((git hash-object $controle) -ne (git rev-parse ":$controle")) {throw "Revise $controle no índice."}
     }
     $permitidos += @($pacotes.Keys)
     if (Compare-Object -CaseSensitive $permitidos $arquivos) { throw 'Há um arquivo não previsto ou ausente no índice.' }

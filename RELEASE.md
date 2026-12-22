@@ -1,16 +1,15 @@
-# Yumoba 6.13.6
+# Yumoba 6.13.7
 
-## Alterações
+## Windows
 
-- Windows: cliente nativo com moldura escura, arraste e encaixe da janela no topo do monitor, mantendo o redimensionamento pelas bordas e cantos.
-- Windows: Open Sans, ícone Yumoba, Tux para SSH e Windows para RDP.
-- Linux e macOS: cliente portátil com terminal SSH, SFTP, túnel e monitoramento de recursos.
-- Os pacotes não incluem perfis, sessões, senhas, chaves ou dados de execução.
+- Use **Ocultar** ao lado do botão **+** no topo de Sessões. Use **Sessões** à esquerda de Início ou **Ctrl+B** para reabrir a lista sem sair da aba SSH ou RDP.
+- O controle RDP agora recebe uma fonte em pontos. O editor de sessões reserva espaço para o título e para os botões.
+- A atualização mantém os perfis e grupos em `%LOCALAPPDATA%\Yumoba\v6`. A instalação não distribui bases privadas. Faça backup antes de atualizar.
+
+## Linux e macOS
+
+O cliente portátil restaura as barras ao sair da tela cheia. O pacote inclui apenas os recursos de distribuição.
 
 ## Validação
 
-O cliente Windows foi compilado localmente e o pacote inclui somente o executável e recursos públicos. A validação interativa da interface ocorreu em Desenvolvimento. Os testes portáteis rodam no fluxo de preparação de release; os testes em servidores reais seguem dependentes de ambientes de destino autorizados.
-
-## Integridade
-
-Compare o SHA-256 do pacote do seu sistema com `SHA256SUMS.txt`. Os binários são compilados localmente e não têm assinatura de fornecedor.
+Os testes locais no Windows cobriram o editor, a alternância das abas, a inicialização do ActiveX, a área de transferência e o painel SFTP. A autenticação em servidores reais e a execução nativa no Linux e macOS ainda precisam de validação. Os pacotes não têm assinatura de fornecedor. Compare os hashes com uma referência confiável antes de instalar.

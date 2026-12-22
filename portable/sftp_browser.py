@@ -10,7 +10,8 @@ import queue
 import time
 import tkinter as tk
 from pathlib import Path
-from tkinter import ttk, filedialog, simpledialog, messagebox
+from tkinter import ttk
+import yumoba_ui as ui
 
 class SharedSSH:
     def __init__(self, args):
@@ -298,72 +299,15 @@ class Browser(tk.Frame):
 
     @staticmethod
     def make_icons():
-        """Original Yumoba icons with recognizable protocol and file categories."""
-        names=("folder","file","text","code","script","image","archive","package","link","parent","refresh","upload","download","newfolder","rename","collapse","expand")
-        colors={"folder":"#ffc64a","newfolder":"#ffc64a","file":"#aecddc","text":"#64beff",
-                "code":"#55dca0","script":"#aae05e","image":"#da8fff","archive":"#ffa65b",
-                "package":"#aa9dff","link":"#73baff","parent":"#72e3ec","refresh":"#72e3ec",
-                "upload":"#72e3ec","download":"#72e3ec","rename":"#72e3ec",
-                "collapse":"#72e3ec","expand":"#72e3ec"}
-        images={}
-        for name in names:
-            pix=[[None]*16 for _ in range(16)]
-            accent=colors[name]
-            def dot(x,y,color=None):
-                if 0<=x<16 and 0<=y<16:pix[y][x]=color or accent
-            def line(x1,y1,x2,y2):
-                dx,dy=abs(x2-x1),abs(y2-y1);sx=1 if x1<x2 else -1;sy=1 if y1<y2 else -1;err=dx-dy
-                while True:
-                    dot(x1,y1)
-                    if x1==x2 and y1==y2:break
-                    e=2*err
-                    if e>-dy:err-=dy;x1+=sx
-                    if e<dx:err+=dx;y1+=sy
-            def rect(x1,y1,x2,y2):
-                line(x1,y1,x2,y1);line(x1,y2,x2,y2);line(x1,y1,x1,y2);line(x2,y1,x2,y2)
-            def fill(x1,y1,x2,y2,color):
-                for yy in range(y1,y2+1):
-                    for xx in range(x1,x2+1):dot(xx,yy,color)
-            if name in ("folder","newfolder"):
-                fill(2,7,13,12,"#4d6273")
-                line(1,4,6,4);line(6,4,8,6);line(8,6,14,6);line(14,6,13,13);line(13,13,1,13);line(1,13,1,4)
-                if name=="newfolder":line(7,9,11,9);line(9,7,9,11)
-            elif name in ("file","text","code","script","image","archive","package"):
-                fill(4,2,12,13,"#dbe7ef")
-                line(4,1,10,1);line(10,1,13,4);line(13,4,13,14);line(13,14,3,14);line(3,14,3,2);line(3,2,4,1);line(10,1,10,4);line(10,4,13,4)
-                if name in ("file","text"):
-                    for y in (7,9,11):line(5,y,11,y)
-                elif name=="code":
-                    line(8,7,6,9);line(6,9,8,11);line(11,7,13,9);line(13,9,11,11)
-                elif name=="script":
-                    fill(5,6,11,11,"#26374a");line(6,8,8,9);line(8,9,6,10);line(9,10,11,10)
-                elif name=="image":
-                    dot(7,7);dot(8,7);line(5,12,8,9);line(8,9,10,11);line(10,11,12,8);line(12,8,13,12)
-                elif name=="archive":
-                    line(8,6,8,12);line(7,7,9,7);line(7,9,9,9);line(7,11,9,11)
-                elif name=="package":
-                    line(5,8,8,6);line(8,6,12,8);line(12,8,8,10);line(8,10,5,8);line(5,8,5,11);line(5,11,8,13);line(8,13,12,11);line(12,11,12,8);line(8,10,8,13)
-            elif name=="link":
-                rect(1,3,8,10);rect(7,6,14,13);line(5,8,10,8)
-            elif name=="parent":
-                line(8,14,8,3);line(4,7,8,3);line(8,3,12,7);line(3,13,13,13)
-            elif name=="refresh":
-                for x,y in ((5,2),(8,1),(11,2),(13,5),(13,9),(11,12),(8,13),(5,12),(3,9),(3,5)):dot(x,y)
-                line(11,1,14,2);line(14,2,13,5)
-            elif name=="upload":
-                line(8,12,8,2);line(4,6,8,2);line(8,2,12,6);line(2,11,2,14);line(2,14,14,14);line(14,14,14,11)
-            elif name=="download":
-                line(8,2,8,12);line(4,8,8,12);line(8,12,12,8);line(2,11,2,14);line(2,14,14,14);line(14,14,14,11)
-            elif name=="rename":
-                line(2,12,3,9);line(3,9,11,1);line(11,1,14,4);line(14,4,6,12);line(6,12,2,12)
-            elif name=="collapse":line(3,5,8,10);line(8,10,13,5)
-            elif name=="expand":line(3,10,8,5);line(8,5,13,10)
-            icon=tk.PhotoImage(width=16,height=16)
-            for y,row in enumerate(pix):
-                for x,color in enumerate(row):
-                    if color:icon.put(color,(x,y))
-            images[name]=icon
-        return images
+        assets={"folder":"folder-fill","file":"file-earmark","text":"file-earmark-text","code":"file-earmark-code",
+                "script":"filetype-py","image":"filetype-png","archive":"file-earmark-zip","package":"file-zip",
+                "link":"link-45deg","parent":"arrow-up","refresh":"arrow-clockwise","upload":"upload",
+                "download":"download","newfolder":"folder-plus","rename":"pencil",
+                "collapse":"arrow-bar-left","expand":"arrow-bar-right"}
+        source=Path(__file__).resolve().parent
+        base=next((p for p in (source/"Assets",source.parent/"Assets") if p.is_dir()),source/"Assets")
+        return {name:tk.PhotoImage(file=str(base/("Icon-"+asset+".png"))).subsample(5,5)
+                for name,asset in assets.items()}
 
     @staticmethod
     def file_icon(name,mode):
@@ -561,11 +505,11 @@ class Browser(tk.Frame):
             self.get()
 
     def name(self,initial=""):
-        name=simpledialog.askstring("SFTP • "+self.host,"Nome no servidor",initialvalue=initial,parent=self)
+        name=ui.askstring("SFTP • "+self.host,"Nome no servidor",initialvalue=initial,parent=self)
         if name is None:
             return
         if not valid_name(name) or any(row[0]==name for row in self.rows.values()):
-            messagebox.showwarning("SFTP","Escolha um nome válido e livre.",parent=self)
+            ui.showwarning("SFTP","Escolha um nome válido e livre.",parent=self)
             return
         return remote.join(self.path,name)
 
@@ -585,7 +529,7 @@ class Browser(tk.Frame):
     def send(self,local=None):
         if self.closed or self.busy or not self.path.startswith("/"):
             return
-        local=local or filedialog.askopenfilename(parent=self)
+        local=local or ui.pick_file(self)
         if local:
             target=self.name(Path(local).name)
             if target:
@@ -598,6 +542,6 @@ class Browser(tk.Frame):
         if not row or not stat.S_ISREG(row[1]):
             self.note.set("Selecione um arquivo comum.")
             return
-        local=filedialog.asksaveasfilename(parent=self,initialfile=row[0])
+        local=ui.pick_file(self,save=True,initialfile=row[0])
         if local:
             self.run("get",remote.join(self.path,row[0]),local)

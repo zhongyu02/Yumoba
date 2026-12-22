@@ -5,9 +5,11 @@ class RdpClipboardQA{
  static void Check(bool condition,string message){if(!condition)throw new InvalidOperationException(message);}
  [STAThread]static int Main(){
   Application.EnableVisualStyles();
-  using(var form=new Form{Opacity=0,ShowInTaskbar=false})
-  using(var rdp=new DesktopRdp()){
-   form.Controls.Add(rdp);form.Show();rdp.CreateControl();
+  using(var form=new Form{Opacity=0,ShowInTaskbar=false,Font=UI.Fonte()}){
+   var tabs=new TabControl{Dock=DockStyle.Fill};form.Controls.Add(tabs);
+   var tab=new TabPage();tabs.TabPages.Add(tab);form.Show();
+   var rdp=DesktopRdp.Anexar(tab);
+   Check(DesktopRdp.NaAba(tab)==rdp,"Controle RDP ausente na aba.");
    var profile=new Perfil{Tipo="RDP",Nome="QA",Host="rdp.invalid",Porta="3389",CopiarRdp=true};
    rdp.Preparar(profile);
    Check(rdp.ClipboardSolicitado(),"A sessão RDP não habilitou o redirecionamento do clipboard.");

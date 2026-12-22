@@ -5,9 +5,8 @@ $ErrorActionPreference='Stop'
 function Remove-PreviousYumobaPackages {
     param([string]$Directory, [version]$Current)
     $folder = Get-Item -LiteralPath $Directory -ErrorAction Stop
-    if ($folder.Name -ne 'Instaladores' -or ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        throw 'Pasta de instaladores inválida.'
-    }
+    if ($folder.FullName -notin @((Join-Path $PSScriptRoot 'Instaladores'),(Join-Path $PSScriptRoot 'portable\dist')) -or
+        ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Pasta de instaladores inválida.' }
     foreach ($item in Get-ChildItem -LiteralPath $folder.FullName -File) {
         if ($item.Name -match '^(?:Yumoba-(?<v>\d+\.\d+\.\d+)-(?:macOS|Windows-x64)\.zip|yumoba_(?<v>\d+\.\d+\.\d+)_all\.deb)$' -and
             [version]$Matches.v -lt $Current) {
@@ -25,18 +24,23 @@ try {
     if ($versao -notmatch '^6\.\d+\.\d+$') { throw 'Versão inválida.' }
     & .\build-v6.ps1
     if ($LASTEXITCODE) { throw 'Falha ao criar o executável Windows v6.' }
-    $opcoes=@{}
-    if ($Certificado) { $opcoes.Certificado=$Certificado }
-    & .\build.ps1 @opcoes
-    if ((Get-Item .\Yumoba-v5.exe).VersionInfo.FileVersion -ne "$versao.0") {throw 'Versão diferente no Windows.'}
+    $saida=Join-Path $PSScriptRoot 'Yumoba-v6.exe'
+    if ($Certificado) {
+        $cert = Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Where-Object { $_.Thumbprint -eq $Certificado -and $_.HasPrivateKey -and $_.NotBefore -le (Get-Date) -and $_.NotAfter -gt (Get-Date) } | Select-Object -First 1
+        if (!$cert) { throw 'Certificado válido de assinatura de código não encontrado. Não distribua o binário.' }
+        Set-AuthenticodeSignature -LiteralPath $saida -Certificate $cert -HashAlgorithm SHA256 | Out-Null
+        $assinatura = Get-AuthenticodeSignature -LiteralPath $saida
+        if ($assinatura.Status -ne 'Valid' -or $assinatura.SignerCertificate.Thumbprint -ne $Certificado) { throw 'Assinatura inválida. Não distribua o binário.' }
+    } else { Write-Warning 'Compilação local sem assinatura.' }
+    if ((Get-Item .\Yumoba-v6.exe).VersionInfo.FileVersion -ne "$versao.0") {throw 'Versão diferente no Windows.'}
     $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     $qaClipboard=Join-Path $env:TEMP 'Yumoba-RdpClipboardQA.exe'
-    & $csc /nologo /platform:x64 /target:exe /main:RdpClipboardQA /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Security.dll /r:System.IO.Compression.dll /r:System.Web.Extensions.dll "/out:$qaClipboard" .\Yumoba-v5.cs .\RdpClipboardQA.cs
+    & $csc /nologo /platform:x64 /target:exe /main:RdpClipboardQA /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Security.dll /r:System.IO.Compression.dll /r:System.Web.Extensions.dll "/out:$qaClipboard" .\Yumoba-v6.cs .\RdpClipboardQA.cs
     if ($LASTEXITCODE) {throw 'Falha ao compilar a verificação de clipboard RDP.'}
     & $qaClipboard
     if ($LASTEXITCODE) {throw 'Verificação da configuração de clipboard RDP falhou.'}
     $qaSftp=Join-Path $env:TEMP 'Yumoba-SftpQA.exe'
-    & $csc /nologo /platform:x64 /target:exe /main:SftpQA /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Security.dll /r:System.IO.Compression.dll /r:System.Web.Extensions.dll "/out:$qaSftp" .\Yumoba-v5.cs .\SftpQA.cs
+    & $csc /nologo /platform:x64 /target:exe /main:SftpQA /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Security.dll /r:System.IO.Compression.dll /r:System.Web.Extensions.dll "/out:$qaSftp" .\Yumoba-v6.cs .\SftpQA.cs
     if ($LASTEXITCODE) {throw 'Falha ao compilar a verificação do painel SFTP.'}
     & $qaSftp
     if ($LASTEXITCODE) {throw 'Verificação do painel SFTP falhou.'}
@@ -69,5 +73,6 @@ try {
     foreach ($f in $files) {if (!(Test-Path -LiteralPath "$dir\$f" -PathType Leaf)) {throw "Ausente $f"}}
     $files | ForEach-Object { (Get-FileHash -LiteralPath "$dir\$_").Hash.ToLowerInvariant()+'  '+$_ } | Set-Content "$dir\SHA256SUMS.txt" -Encoding ASCII
     Remove-PreviousYumobaPackages -Directory $dir -Current $versao
+    Remove-PreviousYumobaPackages -Directory (Join-Path $PSScriptRoot "portable\dist") -Current $versao
     Write-Output "Pacotes locais em $dir. Confira os testes nativos antes de publicar."
 } finally { Pop-Location }

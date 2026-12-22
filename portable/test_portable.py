@@ -157,13 +157,21 @@ class Tests(unittest.TestCase):
         box.insert(0, "Editado")
         next(w for w in dialog.winfo_children() if isinstance(w, ttk.Button)).invoke()
         self.assertEqual(view.vault.items[0]["name"], "Editado")
-        view.toggle()
-        view.toggle()
-        with patch("yumoba.messagebox.askyesno", return_value=True):
+        layout = root.pack_slaves()
+        for _ in range(2):
+            view.toggle()
+            self.assertTrue(view.full)
+            self.assertFalse(root.overrideredirect())
+            self.assertEqual(root.pack_slaves(), [view.book])
+            view.toggle()
+            self.assertFalse(view.full)
+            self.assertTrue(root.overrideredirect())
+            self.assertEqual(root.pack_slaves(), layout)
+        with patch("yumoba.ui.askyesno", return_value=True):
             view.delete()
         self.assertEqual(view.vault.items, [])
         view.vault.items = [dict(EXAMPLE, type="RDP"), EXAMPLE]
-        with patch("yumoba.messagebox.askyesnocancel", return_value=True):
+        with patch("yumoba.ui.askyesnocancel", return_value=True):
             view.clipboard_rdp()
         self.assertTrue(view.vault.items[0]["clipboard"])
         self.assertNotIn("clipboard", view.vault.items[1])

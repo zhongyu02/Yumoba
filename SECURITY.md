@@ -1,4 +1,4 @@
-# Segurança do Yumoba 5.13.1
+# Segurança do Yumoba
 
 A versão é uma prévia local. Os pacotes de teste não têm assinatura do fornecedor. Não há declaração de conformidade OWASP ou de ausência de vulnerabilidades. Este guia separa as medidas já presentes no código das ações que exigem um responsável pela distribuição.
 
@@ -37,7 +37,7 @@ Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert |
   Select-Object Subject,Thumbprint,NotAfter,HasPrivateKey
 $thumb = Read-Host 'Impressão digital do certificado de publicação aprovado'
 .\preparar-release.ps1 -Python python -Certificado $thumb
-Get-AuthenticodeSignature -LiteralPath .\Yumoba-v5.exe |
+Get-AuthenticodeSignature -LiteralPath .\Yumoba-v6.exe |
   Format-List Status,SignerCertificate,TimeStamperCertificate
 ```
 
@@ -75,7 +75,7 @@ Só prossiga após o resultado Accepted. Se houver recusa, leia o relatório e c
 xcrun stapler staple Yumoba.app
 xcrun stapler validate Yumoba.app
 spctl --assess --type execute --verbose Yumoba.app
-ditto -c -k --keepParent Yumoba.app Yumoba-5.13.1-macOS.zip
+ditto -c -k --keepParent Yumoba.app Yumoba-6.13.7-macOS.zip
 ```
 
 Consulte o [guia de notarização da Apple](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution). Distribua somente o ZIP final.

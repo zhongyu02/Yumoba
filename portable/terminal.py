@@ -28,10 +28,10 @@ class Terminal(tk.Text):
     def __init__(self, parent, args):
         import pyte
         super().__init__(parent, background="#101823", foreground="#d4e6ec", wrap="none",
-                         font=("TkFixedFont", 12), borderwidth=0, padx=8, pady=8,
+                         font=("JetBrains Mono", 12), borderwidth=0, padx=8, pady=8,
                          insertbackground="#61dfc6", undo=False)
         import tkinter.font as tkfont
-        self.face = tkfont.nametofont("TkFixedFont").copy()
+        self.face = tkfont.Font(root=parent,family="JetBrains Mono")
         self.face.configure(size=12)
         self.configure(font=self.face)
         self.styles = {}
@@ -69,6 +69,7 @@ class Terminal(tk.Text):
         self.menu.add_command(label="Copiar seleção", command=self.copy_selection)
         self.menu.add_command(label="Colar no terminal", command=self.paste_selection)
         self.bind("<Button-3>", self.popup)
+        self.bind("<ButtonRelease-1>", self.copy_on_select, add="+")
         if sys.platform == "darwin":
             self.bind("<Button-2>", self.popup)
         self.bind("<<Cut>>", lambda e: "break")
@@ -87,7 +88,14 @@ class Terminal(tk.Text):
             self.draw()
 
     def popup(self, event):
-        self.menu.tk_popup(event.x_root, event.y_root)
+        if self.tag_ranges("sel"):
+            self.copy_selection()
+        self.paste_selection()
+        return "break"
+
+    def copy_on_select(self, event=None):
+        if self.tag_ranges("sel"):
+            self.copy_selection()
         return "break"
 
     def control_c(self, event):

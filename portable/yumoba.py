@@ -1,6 +1,12 @@
 import subprocess
+import ctypes
+import ctypes.util
+import os
+import sys
+from pathlib import Path
 import tkinter as tk
-from tkinter import ttk, messagebox, simpledialog
+from tkinter import ttk
+import yumoba_ui as ui
 
 from cryptography.exceptions import InvalidTag
 from core import jump_profile, jump_args, event, monitor_allowed, VERSION, TYPES, Vault, command, location, resolve
@@ -13,19 +19,59 @@ FIELDS = dict(name="Nome", host="Servidor", port="Porta", user="Usuário", key="
               listen="Porta de escuta", target="Destino do túnel", to="Porta de destino")
 
 
+def asset_dir(base):
+    for candidate in (base/"Assets", base.parent/"Assets"):
+        if candidate.is_dir():
+            return candidate
+    return base/"Assets"
+
+
 def theme(root):
     root.configure(bg=BG)
     style = ttk.Style(root)
     style.theme_use("clam")
     style.configure(".", background=BG, foreground=TEXT, bordercolor=PANEL, fieldbackground=PANEL,
-                    lightcolor=PANEL, darkcolor=PANEL, insertcolor=TEXT, padding=6)
-    style.configure("TButton", background=PANEL, padding=9)
-    style.configure("TNotebook.Tab", background=PANEL)
+                    lightcolor=PANEL, darkcolor=PANEL, insertcolor=TEXT, padding=6,font=("Open Sans",10))
+    style.configure("TButton", background=PANEL, padding=9,font=("Open Sans",10,"bold"))
+    style.configure("TNotebook.Tab", background=PANEL,font=("Open Sans",10,"bold"))
     style.map("TButton", background=[("active", "#13665e")])
     style.map("TNotebook.Tab", background=[("selected", "#13665e")])
     style.map("TCombobox", fieldbackground=[("readonly", PANEL)], foreground=[("readonly", TEXT)])
-    style.configure("Treeview", rowheight=31, background=PANEL, fieldbackground=PANEL)
+    style.configure("Treeview", rowheight=31, background=PANEL, fieldbackground=PANEL,font=("Open Sans",10))
     style.map("Treeview", background=[("selected", "#13665e")])
+
+
+def register_fonts():
+    base=asset_dir(Path(__file__).resolve().parent)
+    files=[base/"OpenSans-Regular.ttf",base/"OpenSans-Bold.ttf",base/"JetBrainsMono.ttf"]
+    if os.name=="nt":
+        gdi=ctypes.WinDLL("gdi32",use_last_error=True)
+        for path in files:
+            if path.exists():gdi.AddFontResourceExW(str(path),0x10,None)
+    elif sys.platform=="darwin":
+        core=ctypes.CDLL("/System/Library/Frameworks/CoreText.framework/CoreText")
+        cf=ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+        create=cf.CFURLCreateFromFileSystemRepresentation;create.restype=ctypes.c_void_p
+        create.argtypes=[ctypes.c_void_p,ctypes.c_char_p,ctypes.c_long,ctypes.c_bool]
+        register=core.CTFontManagerRegisterFontsForURL;register.restype=ctypes.c_bool
+        register.argtypes=[ctypes.c_void_p,ctypes.c_int,ctypes.POINTER(ctypes.c_void_p)]
+        release=cf.CFRelease;release.argtypes=[ctypes.c_void_p]
+        for path in files:
+            if path.exists():
+                raw=str(path).encode();url=create(None,raw,len(raw),False)
+                if url:
+                    try:register(url,1,None)
+                    finally:release(url)
+    else:
+        name=ctypes.util.find_library("fontconfig")
+        if name:
+            fc=ctypes.CDLL(name);fc.FcConfigGetCurrent.restype=ctypes.c_void_p
+            fc.FcConfigAppFontAddFile.argtypes=[ctypes.c_void_p,ctypes.c_char_p]
+            fc.FcConfigBuildFonts.argtypes=[ctypes.c_void_p]
+            config=fc.FcConfigGetCurrent()
+            for path in files:
+                if path.exists():fc.FcConfigAppFontAddFile(config,os.fsencode(path))
+            fc.FcConfigBuildFonts(config)
 
 
 def group_name(value):
@@ -40,14 +86,43 @@ class App:
         root.title("Yumoba " + VERSION)
         root.geometry("1060x680")
         root.minsize(780, 460)
+        root.overrideredirect(True)
+        self.assets=asset_dir(Path(__file__).resolve().parent)
+        self.logo=tk.PhotoImage(file=str(self.assets/"Yumoba-logo.png"))
+        root.iconphoto(True,self.logo)
+        self.chrome=tk.Frame(root,bg="#090d12",height=38,highlightthickness=0)
+        self.chrome.pack(fill="x")
+        tk.Label(self.chrome,image=self.logo,bg="#090d12").pack(side="left",padx=(10,7),pady=4)
+        tk.Label(self.chrome,text="YUMOBA",bg="#090d12",fg="#eaf4fc",
+                 font=("Open Sans",12,"bold")).pack(side="left")
+        tk.Label(self.chrome,text="  SECURE CONSOLE  ·  "+VERSION,bg="#090d12",fg="#7990a2",
+                 font=("Open Sans",9,"bold")).pack(side="left",padx=5)
+        controls=tk.Frame(self.chrome,bg="#090d12")
+        controls.pack(side="right",fill="y")
+        self._normal_geometry="1060x680+80+60"
+        self._maximized=False
+        for icon,command,hover in [("square",self.maximize,"#233247"),("x-lg",self.quit,"#b2313b")]:
+            image=self.load_icon(icon)
+            button=tk.Button(controls,image=image,command=command,bg="#090d12",fg="#e7f0f7",
+                             activebackground=hover,activeforeground="white",bd=0,relief="flat",
+                             highlightthickness=0,padx=12,cursor="hand2")
+            button.image=image
+            if icon=="square":self.max_button=button
+            button.pack(side="left",fill="y")
+        for target in (self.chrome, *self.chrome.winfo_children()):
+            target.bind("<ButtonPress-1>",self.begin_drag)
+            target.bind("<B1-Motion>",self.drag_window)
         self.top = ttk.Frame(root)
         self.top.pack(fill="x")
-        ttk.Label(self.top, text="YUMOBA   /   "+VERSION, foreground=GREEN,
-                  font=("Helvetica", 13, "bold")).pack(side="left", padx=10)
-        for label, fn in [("+ Nova", lambda: self.edit(None)), ("Editar", lambda: self.edit(self.index())),
-                          ("Grupos", self.groups), ("Excluir", self.delete), ("Conectar", self.connect),
-                          ("Fechar aba", self.close_tab), ("Tela cheia   F11", self.toggle)]:
-            ttk.Button(self.top, text=label, command=fn).pack(side="left", padx=2)
+        actions=[("+ Nova","plus-circle",lambda: self.edit(None)), ("Editar","pencil",lambda: self.edit(self.index())),
+                 ("Grupos","folder-fill",self.groups), ("Excluir","trash3",self.delete),
+                 ("Conectar","box-arrow-in-right",self.connect), ("Fechar aba","x-lg",self.close_tab),
+                 ("Tela cheia","arrows-fullscreen",self.toggle)]
+        self.toolbar_images=[]
+        for label,icon,fn in actions:
+            image=self.load_icon(icon)
+            self.toolbar_images.append(image)
+            ttk.Button(self.top,text=label,image=image,compound="left",command=fn).pack(side="left",padx=2)
         self.side = ttk.Frame(root)
         self.side.pack(side="left", fill="y")
         self.query = tk.StringVar()
@@ -61,12 +136,15 @@ class App:
         self.tree.pack(fill="both", expand=True)
         self.tree.bind("<Double-1>", lambda e: self.connect())
         self.tree.bind("<Return>", lambda e: self.connect())
+        self.tree.bind("<ButtonPress-1>",self.group_drag_start,add="+")
+        self.tree.bind("<B1-Motion>",self.group_drag_move,add="+")
+        self.tree.bind("<ButtonRelease-1>",self.group_drag_end,add="+")
         self.book = ttk.Notebook(root)
         self.book.pack(fill="both", expand=True)
         self.book.bind("<<NotebookTabChanged>>", self.activate_tab)
         self.home = ttk.Frame(self.book)
         self.book.add(self.home, text="Início")
-        ttk.Label(self.home, text="Suas conexões", font=("Helvetica", 22, "bold"),
+        ttk.Label(self.home, text="Suas conexões", font=("Open Sans", 22, "bold"),
                   foreground=GREEN).pack(pady=(95, 15))
         ttk.Label(self.home, text="Abra uma sessão com dois cliques ou crie uma nova.\n\n"
                   "SSH, SFTP e túneis em abas   •   RDP em janela própria", justify="center").pack()
@@ -76,45 +154,45 @@ class App:
         root.protocol("WM_DELETE_WINDOW", self.quit)
         self.refresh()
 
+    def load_icon(self,name):
+        return tk.PhotoImage(file=str(self.assets/("Icon-"+name+".png"))).subsample(5,5)
+
+    def begin_drag(self,event):
+        self._drag_x=event.x_root-self.root.winfo_x()
+        self._drag_y=event.y_root-self.root.winfo_y()
+
+    def drag_window(self,event):
+        if not self._maximized and not self.full:
+            self.root.geometry(f"+{event.x_root-self._drag_x}+{event.y_root-self._drag_y}")
+
+    def maximize(self):
+        if self._maximized:
+            self.root.geometry(self._normal_geometry)
+            self._maximized=False
+            name="square"
+        else:
+            self._normal_geometry=self.root.geometry()
+            w=self.root.winfo_screenwidth()
+            h=max(400,self.root.winfo_screenheight()-42)
+            self.root.geometry(f"{w}x{h}+0+0")
+            self._maximized=True
+            name="fullscreen-exit"
+        image=self.load_icon(name)
+        self.max_button.configure(image=image)
+        self.max_button.image=image
+
     @staticmethod
     def make_session_icons():
-        palette={"SSH":"#63dfa8","SFTP":"#ffc64a","RDP":"#69b8ff","Local":"#b9a0ff",
-                 "Remoto":"#ff9b73","SOCKS5":"#e58bdf"}
+        assets={"SSH":"linux-tux","SFTP":"folder-fill","RDP":"windows","Local":"house-door-fill",
+                "Remoto":"globe2","SOCKS5":"diagram-3"}
+        base=asset_dir(Path(__file__).resolve().parent)
         icons={}
-        for kind,color in palette.items():
-            img=tk.PhotoImage(width=16,height=16)
-            points=set()
-            def line(x1,y1,x2,y2):
-                dx,dy=abs(x2-x1),abs(y2-y1);sx=1 if x1<x2 else -1;sy=1 if y1<y2 else -1;err=dx-dy
-                while True:
-                    if 0<=x1<16 and 0<=y1<16:points.add((x1,y1))
-                    if x1==x2 and y1==y2:break
-                    e=2*err
-                    if e>-dy:err-=dy;x1+=sx
-                    if e<dx:err+=dx;y1+=sy
-            def rect(x1,y1,x2,y2):
-                line(x1,y1,x2,y1);line(x1,y2,x2,y2);line(x1,y1,x1,y2);line(x2,y1,x2,y2)
-            if kind=="SSH":
-                rect(2,2,13,11);line(5,5,7,7);line(7,7,5,9);line(8,9,11,9);line(7,12,9,12);line(5,13,11,13)
-            elif kind=="SFTP":
-                line(1,4,6,4);line(6,4,8,6);line(8,6,14,6);line(14,6,13,13);line(13,13,1,13);line(1,13,1,4)
-            elif kind=="RDP":
-                rect(1,2,14,10);line(6,11,6,13);line(9,11,9,13);line(4,14,11,14);line(3,5,12,5);line(3,7,10,7)
-            elif kind=="Local":
-                rect(1,5,5,10);rect(11,5,15,10);line(5,7,11,7);line(9,5,11,7);line(9,9,11,7)
-            elif kind=="Remoto":
-                rect(1,5,5,10);rect(11,5,15,10);line(11,7,5,7);line(7,5,5,7);line(7,9,5,7)
-            else:
-                points.update({(8,2),(8,3),(4,6),(5,6),(11,6),(12,6),(3,11),(4,11),(12,11),(13,11)})
-                line(8,3,5,6);line(8,3,11,6);line(5,7,4,11);line(11,7,12,11)
-                rect(6,1,10,4);rect(2,5,7,8);rect(9,5,14,8);rect(2,10,6,13);rect(10,10,14,13)
-            for x,y in points:img.put(color,(x,y))
+        for kind,asset in assets.items():
+            img=tk.PhotoImage(file=str(base/("Icon-"+asset+".png"))).subsample(5,5)
             icons[kind]=img
             opened=img.copy()
-            for x in range(10,15):
-                for y in range(9,14):opened.put("#172331",(x,y))
-            for x in range(11,14):
-                for y in range(10,13):opened.put("#44e18c",(x,y))
+            opened.put("#101823",to=(10,10,16,16))
+            opened.put("#44e18c",to=(11,11,15,15))
             icons[kind+"Aberta"]=opened
         return icons
 
@@ -148,14 +226,50 @@ class App:
 
     def index(self):
         ids = self.tree.selection()
-        return int(ids[0]) if ids else None
+        return int(ids[0]) if ids and ids[0].isdigit() else None
+
+    def group_drag_start(self,event):
+        row=self.tree.identify_row(event.y)
+        self._group_drag_source=row if row.isdigit() else None
+        self._group_drag_start=(event.x,event.y)
+        self._group_drag_moved=False
+
+    def group_drag_move(self,event):
+        if not getattr(self,"_group_drag_source",None):
+            return
+        sx,sy=self._group_drag_start
+        if abs(event.x-sx)+abs(event.y-sy)<7:
+            return
+        self._group_drag_moved=True
+        target=self.tree.identify_row(event.y)
+        if target:
+            self.tree.selection_set(target)
+
+    def group_drag_end(self,event):
+        source=getattr(self,"_group_drag_source",None)
+        moved=getattr(self,"_group_drag_moved",False)
+        self._group_drag_source=None
+        if not source or not moved:
+            return
+        target=self.tree.identify_row(event.y)
+        if not target or target==source:
+            return
+        target_item=self.vault.items[int(target)] if target.isdigit() else None
+        destination=group_name(target_item.get("group")) if target_item else target.removeprefix("group:")
+        items=[dict(item) for item in self.vault.items]
+        items[int(source)]["group"]=destination
+        try:
+            self.vault.save(items)
+            self.refresh()
+        except (OSError,ValueError) as exc:
+            ui.showerror("Mover sessão",str(exc))
 
     def clipboard_rdp(self):
         count = sum(p["type"] == "RDP" for p in self.vault.items)
         if not count:
-            messagebox.showinfo("Área de transferência", "Nenhum perfil RDP salvo.")
+            ui.showinfo("Área de transferência", "Nenhum perfil RDP salvo.")
             return
-        result = messagebox.askyesnocancel("Área de transferência RDP",
+        result = ui.askyesnocancel("Área de transferência RDP",
             f"Ativar a cópia de texto nos dois sentidos para {count} perfil(is) RDP? Use apenas em servidores confiáveis. "
             "Escolha Não para desativar em todos. A alteração vale após reconectar.", default="cancel")
         if result is not None:
@@ -163,7 +277,7 @@ class App:
                 self.vault.save([dict(p, clipboard=result) if p["type"]=="RDP" else p for p in self.vault.items])
                 self.refresh()
             except (OSError, ValueError) as exc:
-                messagebox.showerror("Perfis", str(exc))
+                ui.showerror("Perfis", str(exc))
 
     def groups(self):
         win = tk.Toplevel(self.root)
@@ -192,10 +306,10 @@ class App:
             dest = "" if remove else group_name(name.get())
             selected = set() if remove else set(rows.curselection())
             if remove:
-                if not source or not messagebox.askyesno("Grupos", "Remover o grupo e manter as sessões?",parent=win):
+                if not source or not ui.askyesno("Grupos", "Remover o grupo e manter as sessões?",parent=win):
                     return
             elif not dest or not selected or any(x!=source and x.casefold()==dest.casefold() for x in options):
-                messagebox.showerror("Grupos","Use um nome único e selecione ao menos uma sessão.",parent=win)
+                ui.showerror("Grupos","Use um nome único e selecione ao menos uma sessão.",parent=win)
                 return
             items=[dict(item) for item in self.vault.items]
             for i,item in enumerate(items):
@@ -206,7 +320,7 @@ class App:
             try:
                 self.vault.save(items)
             except (OSError,ValueError) as exc:
-                messagebox.showerror("Grupos",str(exc),parent=win)
+                ui.showerror("Grupos",str(exc),parent=win)
                 return
             self.refresh()
             win.destroy()
@@ -218,22 +332,28 @@ class App:
 
     def refresh(self):
         self.tree.delete(*self.tree.get_children())
-        for i, item in enumerate(self.vault.items):
-            group = group_name(item.get("group"))
-            label = (group+"  /  " if group else "") + item["type"] + "   ·   " + item["name"]
-            if self.query.get().casefold() in (label+" "+item["host"]).casefold():
-                opened=any(getattr(self.root.nametowidget(tab_id),"session_key",None)==self.session_key(item) for tab_id in self.book.tabs())
-                suffix="Aberta" if opened else ""
-                self.tree.insert("", "end", iid=str(i), text=label, image=self.session_icons[item["type"]+suffix])
-
+        groups={}
+        for i,item in enumerate(self.vault.items):
+            group=group_name(item.get("group"))
+            label=item["type"]+"   ·   "+item["name"]
+            if self.query.get().casefold() not in (label+" "+item["host"]+" "+group).casefold():
+                continue
+            if group and group not in groups:
+                gid="group:"+group
+                groups[group]=gid
+                self.tree.insert("","end",iid=gid,text=group,open=True,values=("group",))
+            opened=any(getattr(self.root.nametowidget(tab_id),"session_key",None)==self.session_key(item) for tab_id in self.book.tabs())
+            suffix="Aberta" if opened else ""
+            parent=groups.get(group,"") if group else ""
+            self.tree.insert(parent,"end",iid=str(i),text=label,image=self.session_icons[item["type"]+suffix])
     def delete(self):
         i = self.index()
-        if i is not None and messagebox.askyesno("Excluir", "Remover o perfil selecionado?"):
+        if i is not None and ui.askyesno("Excluir", "Remover o perfil selecionado?"):
             try:
                 self.vault.save(self.vault.items[:i]+self.vault.items[i+1:])
                 self.refresh()
             except (OSError, ValueError) as exc:
-                messagebox.showerror("Perfis", str(exc))
+                ui.showerror("Perfis", str(exc))
 
     def edit(self, i):
         win = tk.Toplevel(self.root, bg=BG)
@@ -297,7 +417,7 @@ class App:
                     items[i] = p
                 self.vault.save(items)
             except (OSError, ValueError) as exc:
-                messagebox.showerror("Perfil", str(exc), parent=win)
+                ui.showerror("Perfil", str(exc), parent=win)
                 return
             win.destroy()
             self.query.set("")
@@ -348,18 +468,18 @@ class App:
         def jump(line="ssh "):
             if terminal.fd is None:
                 return True
-            text = line if line != "ssh " else simpledialog.askstring("SSH via "+item["host"], "Conectar nesta aba pelo gateway. Use ssh [-X] [-p porta] usuario@destino.", initialvalue=line, parent=tab)
+            text = line if line != "ssh " else ui.askstring("SSH via "+item["host"], "Conectar nesta aba pelo gateway. Use ssh [-X] [-p porta] usuario@destino.", initialvalue=line, parent=tab)
             if not text:
                 return True
             try:
                 dest = jump_profile(text, item)
-                if dest["x11"] and not messagebox.askyesno("X11", "Permitir aplicativos gráficos de "+dest["host"]+" no display local?", parent=tab):
+                if dest["x11"] and not ui.askyesno("X11", "Permitir aplicativos gráficos de "+dest["host"]+" no display local?", parent=tab):
                     return True
                 self.layer(tab, dest, resolve(jump_args(dest)))
                 if line != "ssh ":
                     terminal.write_bytes(b"\x03")
             except (ValueError, OSError, ImportError) as exc:
-                messagebox.showerror("SSH", str(exc), parent=tab)
+                ui.showerror("SSH", str(exc), parent=tab)
             return True
 
         if item["type"] == "SSH":
@@ -385,7 +505,7 @@ class App:
         try:
             args = resolve(command(item, item.get("full", False)))
             if item["type"] == "RDP":
-                pwd = simpledialog.askstring("RDP", "Senha da sessão", show="*", parent=self.root)
+                pwd = ui.askstring("RDP", "Senha da sessão", show="*", parent=self.root)
                 if pwd is None:
                     return
                 if "\n" in pwd or "\r" in pwd:
@@ -410,7 +530,7 @@ class App:
             self.book.select(tab)
             terminal.focus_set()
         except (OSError, ValueError, ImportError) as exc:
-            messagebox.showerror("Conexão", str(exc))
+            ui.showerror("Conexão", str(exc))
 
     def watch(self, proc):
         code = proc.poll()
@@ -418,15 +538,26 @@ class App:
             self.root.after(750, self.watch, proc)
         elif code:
             event("rdp_error")
-            messagebox.showerror("RDP", f"FreeRDP encerrou com código {code}. Confira certificado e autenticação.")
+            ui.showerror("RDP", f"FreeRDP encerrou com código {code}. Confira certificado e autenticação.")
 
     def toggle(self, event=None):
-        self.full = not self.full
-        self.root.attributes("-fullscreen", self.full)
-        if self.full:
+        if not self.full:
+            self._was_borderless = bool(self.root.overrideredirect())
+            self.root.overrideredirect(False)
+            try:
+                self.root.attributes("-fullscreen", True)
+            except tk.TclError:
+                self.root.overrideredirect(self._was_borderless)
+                raise
+            self.full = True
+            self.chrome.pack_forget()
             self.side.pack_forget()
             self.top.pack_forget()
         else:
+            self.root.attributes("-fullscreen", False)
+            self.root.overrideredirect(self._was_borderless)
+            self.full = False
+            self.chrome.pack(before=self.book, fill="x")
             self.top.pack(before=self.book, fill="x")
             self.side.pack(before=self.book, side="left", fill="y")
 
@@ -437,23 +568,24 @@ class App:
             self.update_session_icons()
 
     def quit(self):
-        if len(self.book.tabs()) == 1 or messagebox.askyesno("Sair", "Fechar todas as abas?"):
+        if len(self.book.tabs()) == 1 or ui.askyesno("Sair", "Fechar todas as abas?"):
             self.root.destroy()
 
 
 def main():
+    register_fonts()
     root = tk.Tk()
     root.withdraw()
     path = location()
     while True:
         first = not path.exists()
-        password = simpledialog.askstring("Yumoba", "Crie uma senha mestra de 12 caracteres ou mais"
+        password = ui.askstring("Yumoba", "Crie uma senha mestra de 12 caracteres ou mais"
                                           if first else "Senha mestra", show="*", parent=root)
         if password is None:
             root.destroy()
             return
-        if first and password != simpledialog.askstring("Yumoba", "Confirme a senha", show="*", parent=root):
-            messagebox.showerror("Perfis", "Senhas diferentes.")
+        if first and password != ui.askstring("Yumoba", "Confirme a senha", show="*", parent=root):
+            ui.showerror("Perfis", "Senhas diferentes.")
             continue
         try:
             vault = Vault(path, password)
@@ -462,9 +594,9 @@ def main():
             break
         except InvalidTag:
             event("unlock_failed")
-            messagebox.showerror("Perfis", "Senha incorreta ou arquivo alterado.")
+            ui.showerror("Perfis", "Senha incorreta ou arquivo alterado.")
         except (ValueError, OSError) as exc:
-            messagebox.showerror("Perfis", str(exc))
+            ui.showerror("Perfis", str(exc))
     del password
     App(root, vault)
     root.deiconify()

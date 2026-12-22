@@ -10,11 +10,18 @@ import tarfile
 import zipfile
 
 BASE = Path(__file__).resolve().parent
+ASSET_BASE = next((p for p in (BASE/"Assets",BASE.parent/"Assets") if p.is_dir()),BASE/"Assets")
 VERSION = re.search(r'^VERSION = "([0-9.]+)"$', (BASE/"core.py").read_text(encoding="utf-8"), re.M).group(1)
 OUT = BASE / "dist"
 OUT.mkdir(exist_ok=True)
 FILES = {name: (BASE/name).read_bytes() for name in
-         ("core.py", "monitor.py", "sftp_browser.py", "terminal.py", "yumoba.py", "requirements.txt", "README.md")}
+         ("core.py", "monitor.py", "sftp_browser.py", "terminal.py", "yumoba.py", "yumoba_ui.py",
+          "requirements.txt", "README.md")}
+FILES.update({"Assets/"+p.name:p.read_bytes() for p in ASSET_BASE.iterdir() if p.is_file() and
+              (re.fullmatch(r"Icon-[a-z0-9-]+\.png",p.name) or p.name in {
+               "Yumoba-logo.png","Yumoba-logo.icns","Bootstrap-Icons-LICENSE.txt",
+               "Tux-attribution.txt","OpenSans-Regular.ttf","OpenSans-Bold.ttf",
+               "OpenSans-OFL.txt","JetBrainsMono.ttf","JetBrainsMono-OFL.txt"})})
 DESKTOP = b"""[Desktop Entry]
 Name=Yumoba
 Type=Application
@@ -24,8 +31,11 @@ Terminal=false
 Categories=Network;RemoteAccess;
 """
 ICON = b"""<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
-<rect width="128" height="128" rx="27" fill="#151e2b"/>
-<path d="M28 30L64 66L100 30M64 66V99" fill="none" stroke="#66e5c2" stroke-width="15" stroke-linecap="round"/>
+<rect x="3" y="3" width="122" height="122" rx="27" fill="#080b10"/>
+<rect x="18" y="22" width="92" height="84" rx="13" fill="none" stroke="#00dfe5" stroke-width="8"/>
+<circle cx="33" cy="37" r="4.5" fill="#00dfe5"/><circle cx="48" cy="37" r="4.5" fill="#00dfe5"/>
+<circle cx="63" cy="37" r="4.5" fill="#00dfe5"/>
+<path d="M43 52h14l7 12 7-12h14L70 75v17H58V75zM32 86l9 5-9 5m15 0h10" fill="#00dfe5"/>
 </svg>"""
 
 
@@ -55,6 +65,7 @@ Description: Gerenciador de conexoes SSH, RDP e tuneis
     tree["usr/bin/yumoba"] = (b'#!/bin/sh\nexec /usr/bin/python3 -Es /usr/share/yumoba/yumoba.py\n', 0o755)
     tree["usr/share/applications/yumoba.desktop"] = (DESKTOP, 0o644)
     tree["usr/share/icons/hicolor/scalable/apps/yumoba.svg"] = (ICON, 0o644)
+    tree["usr/share/icons/hicolor/256x256/apps/yumoba.png"] = (FILES["Assets/Yumoba-logo.png"],0o644)
     path = OUT/f"yumoba_{VERSION}_all.deb"
     with path.open("wb") as out:
         out.write(b"!<arch>\n")
@@ -101,7 +112,7 @@ exec "$PY" -Es "$RES/yumoba.py"
 """.replace("@VERSION@",VERSION).encode()
     info = plistlib.dumps(dict(CFBundleName="Yumoba", CFBundleExecutable="Yumoba",
         CFBundleIdentifier="org.yumoba.desktop", CFBundlePackageType="APPL",
-        CFBundleShortVersionString=VERSION, CFBundleVersion=VERSION))
+        CFBundleIconFile="Assets/Yumoba-logo.icns",CFBundleShortVersionString=VERSION, CFBundleVersion=VERSION))
     bundle = {"Yumoba.app/Contents/Resources/"+n: (b, 0o644) for n,b in FILES.items()}
     bundle["Yumoba.app/Contents/Info.plist"] = info, 0o644
     bundle["Yumoba.app/Contents/MacOS/Yumoba"] = launcher, 0o755
