@@ -1,6 +1,21 @@
 [CmdletBinding()]
 param([string]$Python = 'python', [string]$Certificado)
 $ErrorActionPreference='Stop'
+
+function Remove-PreviousYumobaPackages {
+    param([string]$Directory, [version]$Current)
+    $folder = Get-Item -LiteralPath $Directory -ErrorAction Stop
+    if ($folder.Name -ne 'Instaladores' -or ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Pasta de instaladores inválida.'
+    }
+    foreach ($item in Get-ChildItem -LiteralPath $folder.FullName -File) {
+        if ($item.Name -match '^(?:Yumoba-(?<v>\d+\.\d+\.\d+)-(?:macOS|Windows-x64)\.zip|yumoba_(?<v>\d+\.\d+\.\d+)_all\.deb)$' -and
+            [version]$Matches.v -lt $Current) {
+            Remove-Item -LiteralPath $item.FullName -ErrorAction Stop
+        }
+    }
+}
+
 Push-Location $PSScriptRoot
 try {
     & .\verificar-git.ps1
@@ -53,5 +68,6 @@ try {
     if ($files.Count -ne 3) {throw 'Exigem-se três pacotes.'}
     foreach ($f in $files) {if (!(Test-Path -LiteralPath "$dir\$f" -PathType Leaf)) {throw "Ausente $f"}}
     $files | ForEach-Object { (Get-FileHash -LiteralPath "$dir\$_").Hash.ToLowerInvariant()+'  '+$_ } | Set-Content "$dir\SHA256SUMS.txt" -Encoding ASCII
+    Remove-PreviousYumobaPackages -Directory $dir -Current $versao
     Write-Output "Pacotes locais em $dir. Confira os testes nativos antes de publicar."
 } finally { Pop-Location }
