@@ -13,12 +13,12 @@ using System.Text;
 using System.Security.Cryptography;
 using System.Runtime.InteropServices;
 
-[assembly: System.Reflection.AssemblyTitle("Yumoba v6.13.7")]
+[assembly: System.Reflection.AssemblyTitle("Yumoba v6.13.8")]
 [assembly: System.Reflection.AssemblyProduct("Yumoba")]
 [assembly: System.Reflection.AssemblyDescription("Cliente de sessões para Windows")]
-[assembly: System.Reflection.AssemblyVersion("6.13.7.0")]
-[assembly: System.Reflection.AssemblyFileVersion("6.13.7.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("6.13.7")]
+[assembly: System.Reflection.AssemblyVersion("6.13.8.0")]
+[assembly: System.Reflection.AssemblyFileVersion("6.13.8.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("6.13.8")]
 
 class DesktopRdp:AxHost {
  public DesktopRdp():base("A0C63C30-F08D-4AB4-907C-34905D770C7D"){}
@@ -2271,8 +2271,7 @@ static class YumobaMessage{
  public static DialogResult Show(IWin32Window dono,string texto,string titulo,MessageBoxButtons botoes,MessageBoxIcon icone,MessageBoxDefaultButton padrao){return Mostrar(dono,texto,titulo,botoes,padrao);}
 }
 class Painel:Form{
- Panel cabecalho;
- Button maximizar;
+
  [System.Runtime.InteropServices.DllImport("dwmapi.dll", PreserveSig=true)]
  static extern int DwmSetWindowAttribute(IntPtr hwnd,int atributo,ref int valor,int tamanho);
  protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);try{int corBorda=10|(13<<8)|(18<<16);DwmSetWindowAttribute(Handle,34,ref corBorda,sizeof(int));}catch{}}
@@ -2324,20 +2323,31 @@ class Painel:Form{
     Location=new Point(ponto.X-menuOffset.X,ponto.Y-menuOffset.Y);
    }
   }
-  void MenuMouseUp(object sender,MouseEventArgs e){if(e.Button==MouseButtons.Left&&sender==barraEmArraste){barraEmArraste.Capture=false;barraEmArraste=null;menuMovendo=false;menuRedimensionando=false;menuRestaurarAoArrastar=false;}}void AlternarMaximizar(){WindowState=WindowState==FormWindowState.Maximized?FormWindowState.Normal:FormWindowState.Maximized;maximizar.Image=UI.Icone(WindowState==FormWindowState.Maximized?"Restaurar":"Maximizar",16);}
- void ConstruirCabecalho(){
-  cabecalho=new Panel{Dock=DockStyle.Top,Height=36,BackColor=Color.FromArgb(10,13,18),Name="YumobaChrome"};
-   var nome=UI.TextoEm(cabecalho,"YUMOBA",12,2,101,32,true);nome.Font=UI.Fonte(14,true);nome.ForeColor=Color.FromArgb(231,241,248);
-   var subtitulo=UI.TextoEm(cabecalho,"v6.13.7   /   Windows",113,3,210,30);subtitulo.Font=UI.Fonte(10,true);subtitulo.ForeColor=UI.Fraco;
-  var minimizar=UI.Btn(cabecalho,"",Width-126,2,40,31,()=>WindowState=FormWindowState.Minimized);
-  minimizar.Anchor=AnchorStyles.Top|AnchorStyles.Right;minimizar.Image=UI.Icone("Minimizar",16);minimizar.AccessibleName="Minimizar";
-  maximizar=UI.Btn(cabecalho,"",Width-84,2,40,31,AlternarMaximizar);
-  maximizar.Anchor=AnchorStyles.Top|AnchorStyles.Right;maximizar.Image=UI.Icone("Maximizar",16);maximizar.AccessibleName="Maximizar";
-  var fechar=UI.Btn(cabecalho,"",Width-42,2,40,31,Close);
-  fechar.Anchor=AnchorStyles.Top|AnchorStyles.Right;fechar.Image=UI.Icone("Fechar",16);fechar.AccessibleName="Fechar Yumoba";fechar.FlatAppearance.MouseOverBackColor=Color.FromArgb(176,49,58);
-  cabecalho.Resize+=delegate{minimizar.Left=cabecalho.Width-126;maximizar.Left=cabecalho.Width-84;fechar.Left=cabecalho.Width-42;};
-  Resize+=delegate{if(maximizar!=null)maximizar.Image=UI.Icone(WindowState==FormWindowState.Maximized?"Restaurar":"Maximizar",16);};
-  Controls.Add(cabecalho);cabecalho.SendToBack();
+  void MenuMouseUp(object sender,MouseEventArgs e){if(e.Button==MouseButtons.Left&&sender==barraEmArraste){barraEmArraste.Capture=false;barraEmArraste=null;menuMovendo=false;menuRedimensionando=false;menuRestaurarAoArrastar=false;}}
+ void AlternarMaximizar(){
+  WindowState=WindowState==FormWindowState.Maximized?FormWindowState.Normal:FormWindowState.Maximized;
+ }
+ ToolStripButton ControleJanela(string nome,string icone,Action acao){
+  var b=new ToolStripButton{AccessibleName=nome,ToolTipText=nome,Name="Janela"+icone,
+   Alignment=ToolStripItemAlignment.Right,DisplayStyle=ToolStripItemDisplayStyle.Image,
+   Image=UI.Icone(icone,16),ImageScaling=ToolStripItemImageScaling.None,
+   AutoSize=false,Size=new Size(39,24),Margin=new Padding(0),Overflow=ToolStripItemOverflow.Never};
+  b.Click+=delegate{UI.Tentar(acao);};
+  menu.Items.Add(b);
+  return b;
+ }
+ void ControlesJanela(){
+  menu.ShowItemToolTips=true;
+  ControleJanela("Fechar Yumoba","Fechar",Close);
+  var ampliar=ControleJanela("Maximizar","Maximizar",AlternarMaximizar);
+  ControleJanela("Minimizar","Minimizar",()=>WindowState=FormWindowState.Minimized);
+  Resize+=delegate{
+   if(ampliar.IsDisposed)return;
+   var nome=WindowState==FormWindowState.Maximized?"Restaurar":"Maximizar";
+   if(ampliar.AccessibleName==nome)return;
+   var anterior=ampliar.Image;ampliar.Image=UI.Icone(nome,16);anterior.Dispose();
+   ampliar.AccessibleName=ampliar.ToolTipText=nome;
+  };
  }
  static string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Yumoba","v6");
  static string db=Path.Combine(dir,"perfis.xml");
@@ -2438,7 +2448,7 @@ class Painel:Form{
  AtualizarHome();Estado();
  }
  void Estado(){
- var p=Contexto();status.Text="  "+(p==null?"Yumoba  •  v6.13.7":p.Tipo+"     "+p.Nome+"     "+p.Host+(String.IsNullOrEmpty(p.Porta)?"":"  ·  "+p.Porta)+(String.IsNullOrEmpty(p.Via)?"":"     via gateway SSH"))+"      |      "+Math.Max(0,abas.TabPages.Count-1+(fixada==null?0:1))+" abas abertas";
+ var p=Contexto();status.Text="  "+(p==null?"Yumoba  •  v6.13.8":p.Tipo+"     "+p.Nome+"     "+p.Host+(String.IsNullOrEmpty(p.Porta)?"":"  ·  "+p.Porta)+(String.IsNullOrEmpty(p.Via)?"":"     via gateway SSH"))+"      |      "+Math.Max(0,abas.TabPages.Count-1+(fixada==null?0:1))+" abas abertas";
  }
  void AtualizarHome(){
  if(atalhos==null)return;
@@ -2605,7 +2615,7 @@ class Painel:Form{
  try{
  WindowState=FormWindowState.Normal;FormBorderStyle=FormBorderStyle.None;
  if(sessao){
- menu.Hide();faixa.Hide();status.Parent.Hide();barraAbas.Parent.Hide();topoSec.Hide();if(cabecalho!=null)cabecalho.Hide();divisao.Panel1Collapsed=true;
+ menu.Hide();faixa.Hide();status.Parent.Hide();barraAbas.Parent.Hide();topoSec.Hide();divisao.Panel1Collapsed=true;
  if(direita)duas.Panel1Collapsed=true;else duas.Panel2Collapsed=true;
  }
  Bounds=monitor;
@@ -2645,7 +2655,7 @@ class Painel:Form{
  try{
  duas.Panel1Collapsed=painel1Oculto;duas.Panel2Collapsed=painel2Oculto;
  divisao.Panel1Collapsed=lateralOculta;topoSec.Visible=true;
- barraAbas.Parent.Show();status.Parent.Show();faixa.Show();menu.Show();if(cabecalho!=null)cabecalho.Show();
+ barraAbas.Parent.Show();status.Parent.Show();faixa.Show();menu.Show();
  FormBorderStyle=FormBorderStyle.None;Bounds=posicao;WindowState=janela;
  }finally{ResumeLayout(true);restaurando=false;}
  }
@@ -2653,7 +2663,7 @@ class Painel:Form{
 
 
  void Ajuda(){
- YumobaMessage.Show(this,"Yumoba v6.13.7"+Environment.NewLine+Environment.NewLine+"Ctrl+Shift+J    SSH via servidor atual na mesma aba\nCtrl+Shift+C / V    Copiar e colar em SSH\nRDP    Ative Copiar na barra e use Ctrl+C / V\nCtrl+N    Nova sessão\nCtrl+E    Editar sessão\nCtrl+W    Fechar aba fora do terminal\nCtrl+Shift+D    Dividir ou reunir SSH\nCtrl+Tab    Próxima aba\nCtrl+B    Ocultar ou mostrar sessões\nCtrl+F    Buscar sessões\nF11    Tela cheia da sessão ativa ou voltar\nCtrl+Alt+Pause    Alternar tela cheia nativa RDP\n\nSSH e RDP abrem em abas. O painel SFTP usa a conexão SSH. Perfis independentes de SFTP e túneis usam OpenSSH. Os perfis da v5 continuam separados.","Sobre o Yumoba");
+ YumobaMessage.Show(this,"Yumoba v6.13.8"+Environment.NewLine+Environment.NewLine+"Ctrl+Shift+J    SSH via servidor atual na mesma aba\nCtrl+Shift+C / V    Copiar e colar em SSH\nRDP    Ative Copiar na barra e use Ctrl+C / V\nCtrl+N    Nova sessão\nCtrl+E    Editar sessão\nCtrl+W    Fechar aba fora do terminal\nCtrl+Shift+D    Dividir ou reunir SSH\nCtrl+Tab    Próxima aba\nCtrl+B    Ocultar ou mostrar sessões\nCtrl+F    Buscar sessões\nF11    Tela cheia da sessão ativa ou voltar\nCtrl+Alt+Pause    Alternar tela cheia nativa RDP\n\nSSH e RDP abrem em abas. O painel SFTP usa a conexão SSH. Perfis independentes de SFTP e túneis usam OpenSSH. Os perfis da v5 continuam separados.","Sobre o Yumoba");
  }
  ToolStripMenuItem Comando(ToolStripItemCollection itens,string nome,Action acao,Keys atalho=Keys.None){
  var item=new ToolStripMenuItem(nome){ForeColor=UI.Texto,BackColor=UI.Area,ShortcutKeys=atalho};
@@ -2830,6 +2840,7 @@ class Painel:Form{
   menu.Items.Add(new ToolStripLabel{Name="YumobaMenuLogo",Image=UI.Icone("Marca",20),ImageScaling=ToolStripItemImageScaling.SizeToFit,AutoSize=false,Size=new Size(28,24),Margin=new Padding(1,1,3,1),AccessibleName="Yumoba"});
   menu.MouseDown+=MenuMouseDown;menu.MouseMove+=MenuMouseMove;menu.MouseUp+=MenuMouseUp;menu.MouseDoubleClick+=MenuMouseDoubleClick;
  MainMenuStrip=menu;
+ ControlesJanela();
  var s=GrupoMenu("&Sessões");
  Comando(s,"Importar sessões do MobaXterm…",ImportarManual);
  Comando(s,"Exportar perfis criptografados…",ExportarArquivo);
@@ -3024,7 +3035,7 @@ class Painel:Form{
  }
  void Construir(){
  Icon=Icon.ExtractAssociatedIcon(typeof(Painel).Assembly.Location);
- Text="Yumoba v6.13.7";Font=UI.Fonte(13);AutoScaleMode=AutoScaleMode.None;ForeColor=UI.Texto;BackColor=UI.Fundo;StartPosition=FormStartPosition.CenterScreen;FormBorderStyle=FormBorderStyle.None;
+ Text="Yumoba v6.13.8";Font=UI.Fonte(13);AutoScaleMode=AutoScaleMode.None;ForeColor=UI.Texto;BackColor=UI.Fundo;StartPosition=FormStartPosition.CenterScreen;FormBorderStyle=FormBorderStyle.None;
   MinimumSize=new Size(800,500);var work=Screen.FromPoint(Cursor.Position).WorkingArea;ClientSize=new Size(Math.Max(800,Math.Min(1230,work.Width-60)),Math.Max(500,Math.Min(765,work.Height-90)));
  imagens.ImageSize=new Size(15,15);imagens.ColorDepth=ColorDepth.Depth32Bit;
  foreach(var k in UI.tipos.Concat(new[]{"Pasta","Início","Nova"})){imagens.Images.Add(k,UI.Icone(k,15));imagens.Images.Add(k+"Aberta",UI.IconeAberta(k,15));}
@@ -3041,7 +3052,7 @@ class Painel:Form{
  b.Anchor=AnchorStyles.Top|AnchorStyles.Right;i++;}
  abas.SelectedIndexChanged+=delegate{Marcar(false);ReativarAba(abas.SelectedTab);};abas.ControlRemoved+=delegate{PintarAbas();};
  SegundaArea();
- Controls.Add(divisao);Controls.Add(inf);Controls.Add(faixa);Controls.Add(menu);faixa.Resize+=delegate{faixa.Height=faixa.Width<890?81:64;};ConstruirCabecalho();
+ Controls.Add(divisao);Controls.Add(inf);Controls.Add(faixa);Controls.Add(menu);faixa.Resize+=delegate{faixa.Height=faixa.Width<890?81:64;};
  Icon=System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);PrepararTela();PaginaInicial();
  FormClosing+=delegate(object sender,FormClosingEventArgs e){
  if((fixada!=null||abas.TabCount>1)&&YumobaMessage.Show("Encerrar todas as sessões abertas?","Yumoba",MessageBoxButtons.YesNo)!=DialogResult.Yes){e.Cancel=true;return;}
@@ -3403,7 +3414,7 @@ class Editor:YumobaWindow {
  var p=atual??new Perfil{Tipo=padrao};
  perfilOriginal=p.Tipo;
  preservada=!copia&&!String.IsNullOrEmpty(p.Segredo);
- Text=(atual==null?"Nova sessão":copia?"Duplicar sessão":"Editar sessão")+"   •   Yumoba v6.13.7";
+ Text=(atual==null?"Nova sessão":copia?"Duplicar sessão":"Editar sessão")+"   •   Yumoba v6.13.8";
  BackColor=UI.Fundo;ForeColor=UI.Texto;Font=UI.Fonte();AutoScaleMode=AutoScaleMode.None;
  StartPosition=FormStartPosition.CenterParent;ShowInTaskbar=false;MinimizeBox=false;MinimumSize=new Size(580,390);
  var wa=Screen.FromPoint(Cursor.Position).WorkingArea;

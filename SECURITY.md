@@ -75,7 +75,7 @@ Só prossiga após o resultado Accepted. Se houver recusa, leia o relatório e c
 xcrun stapler staple Yumoba.app
 xcrun stapler validate Yumoba.app
 spctl --assess --type execute --verbose Yumoba.app
-ditto -c -k --keepParent Yumoba.app Yumoba-6.13.7-macOS.zip
+ditto -c -k --keepParent Yumoba.app Yumoba-6.13.8-macOS.zip
 ```
 
 Consulte o [guia de notarização da Apple](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution). Distribua somente o ZIP final.

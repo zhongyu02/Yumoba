@@ -1,6 +1,8 @@
-# Yumoba 6.13.7
+# Yumoba 6.13.8
 
 ## Windows
+
+A janela principal agora tem uma única barra superior. Os botões de minimizar, maximizar, restaurar e fechar ficam à direita dos menus. Arraste a janela pelo espaço livre da barra ou dê dois cliques para maximizar e restaurar.
 
 - Use **Ocultar** ao lado do botão **+** no topo de Sessões. Use **Sessões** à esquerda de Início ou **Ctrl+B** para reabrir a lista sem sair da aba SSH ou RDP.
 - O controle RDP agora recebe uma fonte em pontos. O editor de sessões reserva espaço para o título e para os botões.
@@ -8,7 +10,7 @@
 
 ## Linux e macOS
 
-O cliente portátil restaura as barras ao sair da tela cheia. O pacote inclui apenas os recursos de distribuição.
+Esta versão mantém a interface portátil da 6.13.7. O cliente portátil restaura as barras ao sair da tela cheia. O pacote inclui apenas os recursos de distribuição.
 
 ## Validação
 
