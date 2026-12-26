@@ -27,19 +27,51 @@ def asset_dir(base):
     return base/"Assets"
 
 
+SPACING=31
+SELECTED="#13665e"
+FAMILIES=("Open Sans","Arial","Helvetica","DejaVu Sans","Liberation Sans")
+ACCENTS=("#13665e","#224e80","#603e81","#75451f","#7b304a")
+HEIGHTS=(31,26,36,42)
+
+
+def apply_look(root,values):
+    global SPACING,SELECTED
+    family,size,height,color=values
+    ui.FAMILY=FAMILIES[family]
+    ui.DELTA=size-1
+    SPACING=HEIGHTS[height]
+    SELECTED=ACCENTS[color]
+    theme(root)
+    import tkinter.font as tkfont
+    for name in ("TkDefaultFont","TkTextFont","TkMenuFont","TkHeadingFont"):
+        tkfont.nametofont(name,root=root).configure(family=ui.FAMILY,size=10+ui.DELTA)
+
+
+def load_look(path):
+    try:
+        if path.stat().st_size<=100:
+            values=list(map(int,path.read_text(encoding="ascii").split()))
+            if len(values)==4 and all(0<=v<n for v,n in zip(values,(len(FAMILIES),4,len(HEIGHTS),len(ACCENTS)))):
+                return values
+    except (ValueError,OSError):
+        pass
+    return [0,1,0,0]
+
+
 def theme(root):
     root.configure(bg=BG)
     style = ttk.Style(root)
-    style.theme_use("clam")
+    if style.theme_use()!="clam":
+        style.theme_use("clam")
     style.configure(".", background=BG, foreground=TEXT, bordercolor=PANEL, fieldbackground=PANEL,
-                    lightcolor=PANEL, darkcolor=PANEL, insertcolor=TEXT, padding=6,font=("Open Sans",10))
-    style.configure("TButton", background=PANEL, padding=9,font=("Open Sans",10,"bold"))
-    style.configure("TNotebook.Tab", background=PANEL,font=("Open Sans",10,"bold"))
+                    lightcolor=PANEL, darkcolor=PANEL, insertcolor=TEXT, padding=6,font=ui.font(10))
+    style.configure("TButton", background=PANEL, padding=9,font=ui.font(10, "bold"))
+    style.configure("TNotebook.Tab", background=PANEL,font=ui.font(10, "bold"))
     style.map("TButton", background=[("active", "#13665e")])
-    style.map("TNotebook.Tab", background=[("selected", "#13665e")])
+    style.map("TNotebook.Tab", background=[("selected", SELECTED)])
     style.map("TCombobox", fieldbackground=[("readonly", PANEL)], foreground=[("readonly", TEXT)])
-    style.configure("Treeview", rowheight=31, background=PANEL, fieldbackground=PANEL,font=("Open Sans",10))
-    style.map("Treeview", background=[("selected", "#13665e")])
+    style.configure("Treeview", rowheight=SPACING, background=PANEL, fieldbackground=PANEL,font=ui.font(10))
+    style.map("Treeview", background=[("selected", SELECTED)])
 
 
 def register_fonts():
@@ -88,7 +120,9 @@ def tr(pt, en):
 class App:
     def __init__(self, root, vault):
         self.root, self.vault = root, vault
-        theme(root)
+        self.look_path=location().parent/"interface.ini"
+        self.look=load_look(self.look_path)
+        apply_look(root,self.look)
         root.title("Yumoba " + VERSION)
         root.geometry("1060x680")
         root.minsize(780, 460)
@@ -100,9 +134,9 @@ class App:
         self.chrome.pack(fill="x")
         tk.Label(self.chrome,image=self.logo,bg="#090d12").pack(side="left",padx=(10,7),pady=4)
         tk.Label(self.chrome,text="YUMOBA",bg="#090d12",fg="#eaf4fc",
-                 font=("Open Sans",12,"bold")).pack(side="left")
+                 font=ui.font(12, "bold")).pack(side="left")
         tk.Label(self.chrome,text="  SECURE CONSOLE  ·  "+VERSION,bg="#090d12",fg="#7990a2",
-                 font=("Open Sans",9,"bold")).pack(side="left",padx=5)
+                 font=ui.font(9, "bold")).pack(side="left",padx=5)
         controls=tk.Frame(self.chrome,bg="#090d12")
         controls.pack(side="right",fill="y")
         self._normal_geometry="1060x680+80+60"
@@ -140,6 +174,7 @@ class App:
         self.session_icons = self.make_session_icons()
         ttk.Button(self.side, text="Copiar e colar • RDP", command=self.clipboard_rdp).pack(side="bottom", fill="x")
         ttk.Button(self.side, text=tr("Central de logs","Log viewer"),command=lambda:diagnostics.viewer(root)).pack(side="bottom",fill="x")
+        ttk.Button(self.side,text=tr("Personalizar…","Customize…"),command=self.customize).pack(side="bottom",fill="x")
         self.tree.pack(fill="both", expand=True)
         self.tree.bind("<Double-1>", lambda e: self.connect())
         self.tree.bind("<Return>", lambda e: self.connect())
@@ -151,7 +186,7 @@ class App:
         self.book.bind("<<NotebookTabChanged>>", self.activate_tab)
         self.home = ttk.Frame(self.book)
         self.book.add(self.home, text=tr("Início", "Home"))
-        ttk.Label(self.home, text=tr("Suas conexões", "Your connections"), font=("Open Sans", 22, "bold"),
+        ttk.Label(self.home, text=tr("Suas conexões", "Your connections"), font=ui.font(22, "bold"),
                   foreground=GREEN).pack(pady=(95, 15))
         ttk.Label(self.home, text=tr("Abra uma sessão com dois cliques ou crie uma nova.\n\n"
                   "SSH, SFTP e túneis em abas   •   RDP em janela própria", "Double-click a session or create one.\n\nSSH, SFTP and tunnels in tabs   •   RDP in a separate window"), justify="center").pack()
@@ -271,6 +306,43 @@ class App:
         except (OSError,ValueError) as exc:
             ui.showerror("Mover sessão",str(exc))
 
+    def customize(self):
+        win=tk.Toplevel(self.root,bg=BG)
+        win.title(tr("Personalizar","Customize"))
+        win.transient(self.root)
+        fields=[]
+        groups=[(tr("Fonte da interface","Interface font"),FAMILIES),
+                (tr("Tamanho","Size"),("9 pt","10 pt","11 pt","12 pt")),
+                (tr("Espaço entre sessões","Session spacing"),HEIGHTS),
+                (tr("Destaque","Accent"),("Menta","Celeste","Lilás","Cobre","Rubi"))]
+        for i,(label,values) in enumerate(groups):
+            ttk.Label(win,text=label).grid(row=i,column=0,sticky="w",padx=12,pady=5)
+            field=ttk.Combobox(win,values=values,state="readonly")
+            field.current(self.look[i])
+            field.grid(row=i,column=1,padx=12,pady=5)
+            fields.append(field)
+        def save():
+            values=[field.current() for field in fields]
+            try:
+                self.look_path.parent.mkdir(exist_ok=True,parents=True)
+                self.look_path.write_text(" ".join(map(str,values)),encoding="ascii")
+            except OSError as exc:
+                ui.showerror("Yumoba",str(exc),parent=win)
+                return
+            self.look=values
+            apply_look(self.root,values)
+            for ctrl in self.chrome.winfo_children():
+                if isinstance(ctrl,tk.Label) and ctrl.cget("text"):
+                    ctrl.configure(font=ui.font(12 if ctrl.cget("text")=="YUMOBA" else 9,"bold"))
+            self.home.winfo_children()[0].configure(font=ui.font(22,"bold"))
+            win.destroy()
+        def reset():
+            for field,index in zip(fields,[0,1,0,0]):
+                field.current(index)
+        ttk.Button(win,text=tr("Restaurar padrão","Reset"),command=reset).grid(row=4,column=0,pady=10)
+        ttk.Button(win,text=tr("Aplicar","Apply"),command=save).grid(row=4,column=1,pady=10)
+        win.grab_set()
+
     def clipboard_rdp(self):
         count = sum(p["type"] == "RDP" for p in self.vault.items)
         if not count:
@@ -281,7 +353,7 @@ class App:
             "Escolha Não para desativar em todos. A alteração vale após reconectar.", default="cancel")
         if result is not None:
             try:
-                self.vault.save([dict(p, clipboard=result) if p["type"]=="RDP" else p for p in self.vault.items])
+                self.vault.save([dict(p, clipboard=result, clipboard_disabled=not result) if p["type"]=="RDP" else p for p in self.vault.items])
                 self.refresh()
             except (OSError, ValueError) as exc:
                 ui.showerror("Perfis", str(exc))
@@ -386,7 +458,7 @@ class App:
         check = ttk.Checkbutton(win, text="RDP em tela cheia", variable=full)
         check.grid(row=9, column=1)
 
-        clip = tk.BooleanVar(value=data.get("clipboard", False))
+        clip = tk.BooleanVar(value=not data.get("clipboard_disabled", False))
         sharing = ttk.Checkbutton(win, text="RDP • Copiar e colar nos dois sentidos", variable=clip)
         sharing.grid(row=10, column=1)
         files_enabled = tk.BooleanVar(value=data.get("browser", True))
@@ -414,7 +486,7 @@ class App:
             if kind.get() == "SSH":
                 p["monitor"] = monitor_enabled.get()
                 p["browser"] = files_enabled.get()
-            p.update(group=group_name(group.get()), type=kind.get(), clipboard=clip.get() and kind.get()=="RDP", full=full.get() and kind.get() == "RDP")
+            p.update(group=group_name(group.get()), type=kind.get(), clipboard=clip.get() and kind.get()=="RDP", clipboard_disabled=not clip.get() and kind.get()=="RDP", full=full.get() and kind.get() == "RDP")
             try:
                 command(p)
                 items = self.vault.items.copy()

@@ -12,7 +12,7 @@ from pathlib import Path
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
-VERSION = "7.0.0"
+VERSION = "7.0.1"
 MAGIC = b"YMP1"
 TYPES = ("SSH", "SFTP", "RDP", "Local", "Remoto", "SOCKS5")
 
@@ -127,7 +127,7 @@ def command(p, full=False):
         if not user or any(ord(c) < 32 for c in user) or any(c in user for c in ",/"):
             raise ValueError("Informe um usuário RDP válido.")
         return ["rdp", f"/v:{server}:{number}", "/u:" + user, "/from-stdin:force",
-                "/clipboard:direction-to:all,files-to:off" if p.get("clipboard") else "-clipboard",
+                "/clipboard:direction-to:all,files-to:off" if not p.get("clipboard_disabled",False) else "-clipboard",
                 "/cert:deny", "/f" if full else "/dynamic-resolution"]
     if user and not re.fullmatch(r"[a-zA-Z0-9_.][a-zA-Z0-9_.-]*", user):
         raise ValueError("Usuário SSH inválido.")

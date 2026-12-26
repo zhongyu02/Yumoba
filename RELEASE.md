@@ -1,8 +1,14 @@
-﻿# Yumoba 7.0.0
+# Yumoba 7.0.1
+
+## Personalização e RDP
+
+A fonte da interface é independente do terminal. Configure a família, o tamanho do texto, o espaçamento das sessões e a cor de destaque. No Windows há seis ícones, exportação em ICO e barra compacta. O cliente portátil oferece ajustes da interface na barra lateral.
+
+O compartilhamento bidirecional da área de transferência vem ativo por padrão no RDP, inclusive nos perfis antigos. Desative no perfil antes de abrir uma conexão com um destino não confiável. Políticas do servidor podem impedir a cópia.
 
 ## Windows
 
-- Acesse Exibir → Personalizar para escolher entre quatro temas e ajustar o tamanho e o destaque do texto SSH. A tradução inglesa dos menus e da barra é parcial.
+- Acesse Exibir → Personalizar para escolher entre oito temas e ajustar o tamanho e o destaque do texto SSH. A tradução inglesa dos menus e da barra é parcial.
 - Após o encerramento de uma sessão SSH, use R para reconectar, Q para sair ou retornar ao servidor anterior e S para salvar a saída. O cliente Windows encerra sessões inativas após 30 minutos.
 - Ferramentas → Central de logs permite filtrar e exportar registros sem endereços. O modo debug vale para a execução atual. O login Microsoft é opcional e depende da configuração da organização.
 - Extraia o ZIP completo. Mantenha o executável, as bibliotecas, a configuração e Assets juntos. A pasta de perfis permanece em %LOCALAPPDATA%\Yumoba\v6.

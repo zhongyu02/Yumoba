@@ -2,15 +2,15 @@
 
 O Yumoba reúne conexões SSH, SFTP e RDP para quem administra servidores a partir do Windows, Linux ou macOS. Você pode organizar os destinos em perfis, abrir terminais em abas, transferir arquivos pelo painel SFTP e acompanhar o uso de recursos de cada servidor Linux enquanto trabalha. Ícones por protocolo e por tipo de arquivo facilitam reconhecer conexões abertas, pastas, scripts, imagens e pacotes.
 
-**Versão 7.0.0.** O pacote Windows inclui o cliente nativo Yumoba v7. Os pacotes Linux e macOS incluem o cliente portátil. Os executáveis são compilados localmente e não têm assinatura de fornecedor.
+**Versão 7.0.1.** O pacote Windows inclui o cliente nativo Yumoba v7. Os pacotes Linux e macOS incluem o cliente portátil. Os executáveis são compilados localmente e não têm assinatura de fornecedor.
 
 [Escolher o pacote](#escolher-o-pacote) · [Instalar](#instalar) · [Primeira conexão](#primeira-conexão-ssh) · [Arquivos SFTP](#arquivos-sftp) · [Privacidade](#privacidade-e-backup) · [Resolver problemas](#resolver-problemas)
 
 **Instalação** · [Windows](#windows-x64) · [Linux](#linux-com-pacotes-debian) · [macOS](#macos) · [Primeira conexão](#primeira-conexão-ssh)
 
-## Novidades da versão 7.0
+## Novidades da versão 7.0.1
 
-No Windows, use **Exibir → Personalizar** para selecionar um dos quatro temas, o tamanho da fonte e o destaque SSH. O inglês é parcial. Após o encerramento SSH, **R** reconecta e **Q** fecha a aba ou retorna ao servidor anterior. A versão Windows encerra sessões SSH inativas após 30 minutos. Mantenha o executável, o arquivo de configuração, as DLLs e a pasta Assets juntos.
+No Windows, use **Exibir → Personalizar** para escolher entre oito temas e seis ícones, ajustar a fonte e o tamanho dos menus, abas e janelas, mudar o espaçamento das sessões e selecionar a cor de destaque. A fonte do terminal é independente. O cliente portátil oferece Personalizar na barra lateral. O inglês é parcial. Após o encerramento SSH, **R** reconecta e **Q** fecha a aba ou retorna ao servidor anterior. A versão Windows encerra sessões SSH inativas após 30 minutos. Mantenha o executável, o arquivo de configuração, as DLLs e a pasta Assets juntos.
 
 ## SSH em cadeia
 
@@ -24,20 +24,20 @@ No Linux e no macOS, o cliente usa OpenSSH com ProxyJump. A sincronização de d
 
 Para baixar, clique no nome do pacote na tabela. No GitHub, escolha **Download raw file** na página do arquivo. Se você já tem uma cópia do repositório, abra a pasta `Instaladores`.
 
-| Sistema | Arquivo da versão 7.0.0 | O que abrir |
+| Sistema | Arquivo da versão 7.0.1 | O que abrir |
 |---|---|---|
-| Windows x64 | [Yumoba-7.0.0-Windows-x64.zip](Instaladores/Yumoba-7.0.0-Windows-x64.zip) | Extraia a pasta inteira e execute `Yumoba-v6.exe` |
-| Debian ou Ubuntu compatível | [yumoba_7.0.0_all.deb](Instaladores/yumoba_7.0.0_all.deb) | Instale o pacote pelo APT |
-| macOS Intel ou Apple Silicon | [Yumoba-7.0.0-macOS.zip](Instaladores/Yumoba-7.0.0-macOS.zip) | Extraia e mova `Yumoba.app` para Aplicativos |
+| Windows x64 | [Yumoba-7.0.1-Windows-x64.zip](Instaladores/Yumoba-7.0.1-Windows-x64.zip) | Extraia a pasta inteira e execute `Yumoba-v6.exe` |
+| Debian ou Ubuntu compatível | [yumoba_7.0.1_all.deb](Instaladores/yumoba_7.0.1_all.deb) | Instale o pacote pelo APT |
+| macOS Intel ou Apple Silicon | [Yumoba-7.0.1-macOS.zip](Instaladores/Yumoba-7.0.1-macOS.zip) | Extraia e mova `Yumoba.app` para Aplicativos |
 
 ### Conferir os arquivos
 
 Os valores abaixo correspondem aos três pacotes desta revisão. A instalação em Linux e macOS ainda aguarda validação nos próprios sistemas.
 
 ```text
-d3fb01384aa093402fc2e3297eb54c6db84516771e47d80c34734104b533cf29  Yumoba-7.0.0-Windows-x64.zip
-b24a9f8477283d60dadb3b56d7f7bbe716fefa22d0e31265c839c3f34c0925ed  Yumoba-7.0.0-macOS.zip
-51168d74225121a5d3799f4f5daf17418e08e063dc3a612b60b505f304869c3e  yumoba_7.0.0_all.deb
+0f24611058233d458a2fb828eb1bccd001bdd369ef27e15aace4341d44524b6b  Yumoba-7.0.1-Windows-x64.zip
+f18dd36cc5ffca6d75192f07456267dc444154d46735797a7efc75eedc3d2d26  Yumoba-7.0.1-macOS.zip
+a8ed4ae19ae5fd4e222769110a2061628e3bb4f63ec2d18092b37f5ebe14b034  yumoba_7.0.1_all.deb
 ```
 
 Confira a procedência antes de executar qualquer arquivo. Compare o resultado do comando do seu sistema com o SHA-256 publicado por um canal confiável. Interrompa a instalação se os valores divergirem. Um arquivo de hashes recebido junto com o pacote, sozinho, não comprova quem produziu o aplicativo.
@@ -55,7 +55,7 @@ Siga apenas a seção do seu sistema. Execute os comandos um por vez e pare se a
 3. No Explorador de Arquivos, abra a pasta do download. Digite `powershell` na barra de endereço e pressione **Enter**. Execute o comando abaixo e compare o campo `Hash` com o valor fornecido pelo distribuidor do ZIP Windows.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\Yumoba-7.0.0-Windows-x64.zip
+Get-FileHash -Algorithm SHA256 .\Yumoba-7.0.1-Windows-x64.zip
 ```
 
 4. No Explorador de Arquivos, clique com o botão direito no ZIP, escolha **Extrair tudo** e abra `Yumoba-v6.exe`. Mantenha a pasta `Assets` ao lado do executável.
@@ -69,20 +69,20 @@ Get-FileHash -Algorithm SHA256 .\Yumoba-7.0.0-Windows-x64.zip
 
 ```sh
 cd "$HOME/Downloads"
-sha256sum yumoba_7.0.0_all.deb
-dpkg-deb --info ./yumoba_7.0.0_all.deb
+sha256sum yumoba_7.0.1_all.deb
+dpkg-deb --info ./yumoba_7.0.1_all.deb
 ```
 
-3. Compare a primeira saída com o [SHA-256 do DEB](#conferir-os-arquivos). No resultado de `dpkg-deb`, procure `Package: yumoba7`, `Version: 7.0.0-1` e `Architecture: all`. A indicação `all` significa que o pacote contém scripts. Sua distribuição ainda precisa oferecer as bibliotecas exigidas.
+3. Compare a primeira saída com o [SHA-256 do DEB](#conferir-os-arquivos). No resultado de `dpkg-deb`, procure `Package: yumoba7`, `Version: 7.0.1-1` e `Architecture: all`. A indicação `all` significa que o pacote contém scripts. Sua distribuição ainda precisa oferecer as bibliotecas exigidas.
 4. Com autorização administrativa, atualize a lista de pacotes e instale o aplicativo. Leia as alterações propostas pelo APT antes de confirmar. As linhas 5 e 6 usam o mesmo lançador e não podem ser instaladas simultaneamente pelo APT.
 
 ```sh
 sudo apt update
-sudo apt install ./yumoba_7.0.0_all.deb
+sudo apt install ./yumoba_7.0.1_all.deb
 dpkg-query -W yumoba7
 ```
 
-5. A consulta deve mostrar `yumoba7` e `7.0.0-1`. O prefixo `./` indica um arquivo local. Se o APT não encontrar o DEB, confira a pasta com `pwd` e o nome com `ls *.deb`. Se faltarem dependências, confira as versões disponíveis com `apt policy python3 python3-tk python3-cryptography python3-pyte openssh-client`. Evite forçar a instalação.
+5. A consulta deve mostrar `yumoba7` e `7.0.1-1`. O prefixo `./` indica um arquivo local. Se o APT não encontrar o DEB, confira a pasta com `pwd` e o nome com `ls *.deb`. Se faltarem dependências, confira as versões disponíveis com `apt policy python3 python3-tk python3-cryptography python3-pyte openssh-client`. Evite forçar a instalação.
 6. Se precisar de RDP, instale FreeRDP 3 com um cliente gráfico compatível. Em distribuições que oferecem o pacote para X11 ou XWayland, use `sudo apt install freerdp3-x11`.
 7. Abra **Yumoba** pelo menu de aplicativos ou execute `yumoba` sem sudo. Na primeira abertura, crie e confirme uma senha mestra com pelo menos 12 caracteres. Ao concluir, a janela inicial deve exibir a lista de conexões.
 
@@ -92,13 +92,13 @@ dpkg-query -W yumoba7
 
 ```sh
 cd "$HOME/Downloads"
-shasum -a 256 Yumoba-7.0.0-macOS.zip
+shasum -a 256 Yumoba-7.0.1-macOS.zip
 PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" python3 -I -c 'import sys, tkinter; print(sys.version, tkinter.TkVersion)'
 ```
 
 2. Compare o primeiro resultado com o [SHA-256 do ZIP](#conferir-os-arquivos). O segundo comando deve mostrar a versão do Python (3.11 ou posterior) e a do Tk. Se aparecer `No module named '_tkinter'`, instale uma distribuição de Python com Tk e repita a verificação. O comando usa os mesmos diretórios de busca do aplicativo.
 3. No Finder, clique duas vezes no ZIP. Arraste **Yumoba.app** para **Aplicativos**. Abra a cópia em **Aplicativos** com dois cliques. Se o macOS bloquear a execução, consulte o administrador ou aguarde uma distribuição assinada e notarizada.
-4. No primeiro uso, escolha **Instalar** para preparar as dependências. O aplicativo cria um ambiente em `~/Library/Application Support/Yumoba/runtime-7.0.0` e usa pip para obter pacotes binários. O preparo requer acesso à rede e pacotes compatíveis com sua arquitetura e versão do Python. **Cancelar** interrompe o preparo.
+4. No primeiro uso, escolha **Instalar** para preparar as dependências. O aplicativo cria um ambiente em `~/Library/Application Support/Yumoba/runtime-7.0.1` e usa pip para obter pacotes binários. O preparo requer acesso à rede e pacotes compatíveis com sua arquitetura e versão do Python. **Cancelar** interrompe o preparo.
 5. Se o preparo falhar, confira o acesso à internet e repita o teste do Python. Para ver detalhes, abra o Terminal e execute `/Applications/Yumoba.app/Contents/MacOS/Yumoba`. Se precisar de ajuda, informe o erro sem incluir dados pessoais.
 6. Crie e confirme uma senha mestra de pelo menos 12 caracteres. A janela principal deve apresentar a lista de conexões.
 7. Para RDP, instale FreeRDP 3 com cliente SDL. O aplicativo procura executáveis em diretórios conhecidos, incluindo `/opt/homebrew/bin`, `/usr/local/bin` e `/usr/bin`.
@@ -150,7 +150,7 @@ Se o servidor ou o gateway bloquear o subsistema SFTP, o terminal pode continuar
 | Para fazer isto | Como usar |
 |---|---|
 | Conectar a uma área de trabalho remota | Crie um perfil RDP, informe destino, usuário e porta, geralmente 3389. Confira o certificado. No Windows a sessão abre em aba. No Linux e no Mac abre em janela do FreeRDP. |
-| Copiar texto entre máquinas | No RDP, habilite o compartilhamento somente para destinos confiáveis e reconecte. Políticas do servidor podem bloquear a transferência. |
+| Copiar texto entre máquinas | O RDP ativa o compartilhamento por padrão, inclusive nos perfis antigos. Desative antes de conectar a destinos não confiáveis. Políticas do servidor podem bloquear a transferência. |
 | Transferir arquivos | Abra a aba SSH e use o [painel de arquivos](#arquivos-sftp). No Windows, **Ferramentas → SFTP externo** mantém a opção independente. |
 | Encaminhar uma porta | Escolha um túnel local, remoto ou SOCKS5. Confirme as portas, o destino e as permissões do servidor. Feche o túnel quando terminar. |
 | Ver dois terminais lado a lado | No Windows, abra duas sessões SSH e use **Ctrl+Shift+D** para dividir ou reunir os painéis. |

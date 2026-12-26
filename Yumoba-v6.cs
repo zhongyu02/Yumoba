@@ -17,12 +17,12 @@ using System.Text;
 using System.Security.Cryptography;
 using System.Runtime.InteropServices;
 
-[assembly: System.Reflection.AssemblyTitle("Yumoba v7.0.0")]
+[assembly: System.Reflection.AssemblyTitle("Yumoba v7.0.1")]
 [assembly: System.Reflection.AssemblyProduct("Yumoba")]
 [assembly: System.Reflection.AssemblyDescription("Cliente de sessões para Windows")]
-[assembly: System.Reflection.AssemblyVersion("7.0.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("7.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("7.0.0")]
+[assembly: System.Reflection.AssemblyVersion("7.0.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("7.0.1.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("7.0.1")]
 
 class DesktopRdp:AxHost {
  public DesktopRdp():base("A0C63C30-F08D-4AB4-907C-34905D770C7D"){}
@@ -971,7 +971,7 @@ class Shell:RichTextBox {
  }
 
  public Shell(){
- Dock=DockStyle.Fill;ReadOnly=true;DetectUrls=false;WordWrap=false;ScrollBars=RichTextBoxScrollBars.ForcedVertical;BorderStyle=BorderStyle.None;BackColor=Aparencia.Terminal;ForeColor=Color.WhiteSmoke;Font=UI.FonteMono(Aparencia.tamanho);
+ Dock=DockStyle.Fill;ReadOnly=true;DetectUrls=false;WordWrap=false;ScrollBars=RichTextBoxScrollBars.ForcedVertical;BorderStyle=BorderStyle.None;BackColor=Aparencia.Terminal;ForeColor=Color.WhiteSmoke;Font=Aparencia.Mono(Aparencia.fonte,Aparencia.tamanho);
  Resize+=delegate{Medir();};VisibleChanged+=delegate{Medir();};FontChanged+=delegate{Medir();};
  HideSelection=false;ShortcutsEnabled=false;
  var menuTexto=new ContextMenuStrip();
@@ -1169,7 +1169,7 @@ if(ch==27){state=1;sequence="";return;}
   for(int i=0;i<258;i++){
    int j=i-16;
    int rgb=i<16?baseColors[i]:i<232?(levels[j/36]<<16)+(levels[j/6%6]<<8)+levels[j%6]:
-    i<256?(8+(i-232)*10)*65793:i==256?0xe2edf6:(Aparencia.Terminal.ToArgb()&0xffffff);
+    i<256?(8+(i-232)*10)*65793:i==256?Aparencia.Texto[Aparencia.tinta]:(Aparencia.Terminal.ToArgb()&0xffffff);
    p.AppendFormat(@"\red{0}\green{1}\blue{2};",rgb>>16,(rgb>>8)&255,rgb&255);
   }
   return p.Append("}").ToString();
@@ -1178,7 +1178,7 @@ if(ch==27){state=1;sequence="";return;}
  internal void AplicarAparencia(){
   previousOffset=-1;previousTail=null;palette=Palette();
   BackColor=Aparencia.Terminal;
-  if(Font.Size!=Aparencia.tamanho)Font=UI.FonteMono(Aparencia.tamanho);
+  if(Font.Size!=Aparencia.tamanho||Font.Name!=Aparencia.Fontes[Aparencia.fonte])Font=Aparencia.Mono(Aparencia.fonte,Aparencia.tamanho);
   if(Visible&&cols>0){Medir();PaintGrid();}
  }
  static readonly Regex highlights=new Regex(@"(?<user>[\w.-]+@[\w.-]+)|(?<ip>\b(?:\d{1,3}\.){3}\d{1,3}\b)|(?<error>\b(?:error|failed|fatal|failure|denied)\b)|(?<warn>\b(?:warn|warning)\b)|(?<ok>\b(?:success|active|ok|running)\b)|(?<path>(?:~|/)[\w./~-]*)",RegexOptions.IgnoreCase|RegexOptions.Compiled);
@@ -1242,7 +1242,7 @@ if(ch==27){state=1;sequence="";return;}
   painting=true;
   try{
    int first=FirstLine(),start=SelectionStart,count=SelectionLength,offset=0,caret=0;
-   var o=new StringBuilder(@"{\rtf1\ansi\deff0{\fonttbl{\f0\fmodern JetBrains Mono;}}");
+   var o=new StringBuilder(@"{\rtf1\ansi\deff0{\fonttbl{\f0\fmodern "+Aparencia.Fontes[Aparencia.fonte]+@";}}");
    o.Append(palette).Append(@"\f0\fs").Append((int)Math.Round(Font.SizeInPoints*2)).Append(@"\cf257\highlight258 ");
    Cell[] tail=normal==null&&history.Count>0?historyTail:null;
    bool reuse=tail!=null&&tail==previousTail&&previousOffset>0&&previousOffset<=TextLength;
@@ -1780,7 +1780,10 @@ public class Perfil {
 
  public string Id=Guid.NewGuid().ToString("N"),Via,Escuta,Alvo,PortaAlvo;
  public bool Local,CtrlH,DesativarMonitor,DesativarArquivos,X11;
- public bool TamanhoFixo,Reconectar,CopiarRdp,ImprimirRdp;
+ public bool TamanhoFixo,Reconectar,ImprimirRdp;
+ // A opção antiga era falsa por padrão. Somente uma desativação nova bloqueia a próxima conexão.
+ public bool DesativarClipboardRdp;
+ [XmlIgnore]public bool CopiarRdp{get{return !DesativarClipboardRdp;}set{DesativarClipboardRdp=!value;}}
  public int Resolucao;
  [XmlIgnore]public bool Temporaria;
  public List<Regra> Outras=new List<Regra>();
@@ -2319,7 +2322,7 @@ public static class Repositorio {
  internal static byte[] ExportarPerfis(List<Perfil> itens,string frase){
  var lista=itens.Where(x=>x.Tipo!="Externo").Select(x=>x.Copia()).ToList();
  if(lista.Count==0)throw new InvalidOperationException("Não há perfis exportáveis.");
- foreach(var p in lista){p.Segredo=null;p.Saltos.Clear();p.Arquivo=null;p.CopiarRdp=false;p.ImprimirRdp=false;}
+ foreach(var p in lista){p.Segredo=null;p.Saltos.Clear();p.Arquivo=null;p.ImprimirRdp=false;}
  using(var ms=new MemoryStream()){
  try{xml.Serialize(ms,lista);var b=ms.ToArray();try{return Transferir(b,frase,true);}finally{Array.Clear(b,0,b.Length);}}
  finally{Array.Clear(ms.GetBuffer(),0,(int)ms.Length);}
@@ -2331,7 +2334,7 @@ public static class Repositorio {
  var mapa=new Dictionary<string,string>();
  foreach(var p in lista){
  if(p==null||p.Saltos.Count!=0||String.IsNullOrEmpty(p.Id)||mapa.ContainsKey(p.Id)||p.Tipo=="Externo"||!string.IsNullOrEmpty(p.Arquivo)||!string.IsNullOrEmpty(p.Segredo))throw new InvalidDataException("Perfil não permitido.");
- p.CopiarRdp=false;p.ImprimirRdp=false;p.Validar();p.Conferir();
+ p.ImprimirRdp=false;p.Validar();p.Conferir();
  mapa.Add(p.Id,Guid.NewGuid().ToString("N"));
  }
  var novos=Importacao.Mesclar(atuais,lista);
@@ -2554,7 +2557,8 @@ class YumobaWindow:Form{
  public YumobaWindow(){
   FormBorderStyle=FormBorderStyle.None;BackColor=UI.Fundo;ForeColor=UI.Texto;Font=UI.Fonte();AutoScaleMode=AutoScaleMode.None;
   barra=new Panel{Dock=DockStyle.Top,Height=Altura,BackColor=Color.FromArgb(10,13,18)};
-  var logo=new PictureBox{Image=UI.Icone("Marca",24),SizeMode=PictureBoxSizeMode.Zoom,Bounds=new Rectangle(9,5,24,24)};
+  var logo=new PictureBox{Image=Simbolos.Imagem(Aparencia.icone,24),SizeMode=PictureBoxSizeMode.Zoom,Bounds=new Rectangle(9,5,24,24)};
+  logo.Disposed+=delegate{logo.Image.Dispose();};
   legenda=new Label{Text="YUMOBA",Left=42,Top=0,Width=Width-84,Height=Altura,ForeColor=Color.FromArgb(231,241,248),BackColor=Color.Transparent,Font=UI.Fonte(13,true),TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true};
   var fechar=UI.Btn(barra,"",Width-42,2,40,30,delegate{if(DialogResult==DialogResult.None)DialogResult=DialogResult.Cancel;Close();});
   fechar.Anchor=AnchorStyles.Top|AnchorStyles.Right;fechar.Image=UI.Icone("Fechar",16);fechar.AccessibleName="Fechar janela";
@@ -3029,7 +3033,7 @@ class Painel:Form{
  AtualizarHome();Estado();
  }
  void Estado(){
- var p=Contexto();status.Text="  "+(p==null?"Yumoba  •  v7.0.0":p.Tipo+"     "+p.Nome+"     "+p.Host+(String.IsNullOrEmpty(p.Porta)?"":"  ·  "+p.Porta)+(String.IsNullOrEmpty(p.Via)?"":"     via gateway SSH"))+"      |      "+Math.Max(0,abas.TabPages.Count-1+(fixada==null?0:1))+" abas abertas";
+ var p=Contexto();status.Text="  "+(p==null?"Yumoba  •  v7.0.1":p.Tipo+"     "+p.Nome+"     "+p.Host+(String.IsNullOrEmpty(p.Porta)?"":"  ·  "+p.Porta)+(String.IsNullOrEmpty(p.Via)?"":"     via gateway SSH"))+"      |      "+Math.Max(0,abas.TabPages.Count-1+(fixada==null?0:1))+" abas abertas";
  }
  void AtualizarHome(){
  if(atalhos==null)return;
@@ -3107,7 +3111,7 @@ class Painel:Form{
  inicio.BackColor=UI.Fundo;inicio.Padding=Padding.Empty;inicio.UseVisualStyleBackColor=false;
  home=new Panel{Dock=DockStyle.Fill,AutoScroll=true,BackColor=UI.Fundo};inicio.Controls.Add(home);
  marca=UI.Por(home,new Panel{BackColor=UI.Fundo},0,0,596,355);
- marca.Paint+=delegate(object s,PaintEventArgs e){UI.Marca(e.Graphics,174,7,1.08f);};
+ marca.Paint+=delegate(object s,PaintEventArgs e){e.Graphics.DrawImageUnscaled(logoInicio,174,7);};
  var logo=UI.TextoEm(marca,"Yumoba",248,0,265,69,true);logo.Font=UI.Fonte(44,true);
  var nova=UI.Btn(marca,"   Nova sessão",72,85,218,40,()=>Editar(null,false),true);IconeEsquerda(nova,"Nova");nova.BackColor=UI.Ativo;
  var ger=UI.Btn(marca,"   Minhas sessões",303,85,220,40,MostrarBarra);IconeEsquerda(ger,"Pasta");ger.BackColor=UI.Barra;
@@ -3246,7 +3250,7 @@ class Painel:Form{
 
 
  void Ajuda(){
- YumobaMessage.Show(this,"Yumoba v7.0.0"+Environment.NewLine+Environment.NewLine+"SSH encerrado: R reconecta, Q fecha a aba ou volta ao servidor anterior, S salva a saída.\nCtrl+Shift+J    SSH via servidor atual na mesma aba\nCtrl+Shift+C / V    Copiar e colar em SSH\nRDP    Ative Copiar na barra e use Ctrl+C / V\nCtrl+N    Nova sessão\nCtrl+E    Editar sessão\nCtrl+W    Fechar aba fora do terminal\nCtrl+Shift+D    Dividir ou reunir SSH\nCtrl+Tab    Próxima aba\nCtrl+B    Ocultar ou mostrar sessões\nCtrl+F    Buscar sessões\nF11    Tela cheia da sessão ativa ou voltar\nCtrl+Alt+Pause    Alternar tela cheia nativa RDP\n\nSSH e RDP abrem em abas. O painel SFTP usa a conexão SSH. Perfis independentes de SFTP e túneis usam OpenSSH. Os perfis da v5 continuam separados.","Sobre o Yumoba");
+ YumobaMessage.Show(this,"Yumoba v7.0.1"+Environment.NewLine+Environment.NewLine+"SSH encerrado: R reconecta, Q fecha a aba ou volta ao servidor anterior, S salva a saída.\nCtrl+Shift+J    SSH via servidor atual na mesma aba\nCtrl+Shift+C / V    Copiar e colar em SSH\nRDP    Ctrl+C / V habilitado por padrão\nCtrl+N    Nova sessão\nCtrl+E    Editar sessão\nCtrl+W    Fechar aba fora do terminal\nCtrl+Shift+D    Dividir ou reunir SSH\nCtrl+Tab    Próxima aba\nCtrl+B    Ocultar ou mostrar sessões\nCtrl+F    Buscar sessões\nF11    Tela cheia da sessão ativa ou voltar\nCtrl+Alt+Pause    Alternar tela cheia nativa RDP\n\nSSH e RDP abrem em abas. O painel SFTP usa a conexão SSH. Perfis independentes de SFTP e túneis usam OpenSSH. Os perfis da v5 continuam separados.","Sobre o Yumoba");
  }
  ToolStripMenuItem Comando(ToolStripItemCollection itens,string nome,Action acao,Keys atalho=Keys.None){
  var item=new ToolStripMenuItem(Idioma.T(nome)){ForeColor=UI.Texto,BackColor=UI.Area,ShortcutKeys=atalho};
@@ -3619,8 +3623,7 @@ class Painel:Form{
  lateral.Controls.Add(arvore);lateral.Controls.Add(topo);lateral.Controls.Add(rodape);Trilho();
  }
  void Construir(){
- Icon=Icon.ExtractAssociatedIcon(typeof(Painel).Assembly.Location);
- Text="Yumoba v7.0.0";Font=UI.Fonte(13);AutoScaleMode=AutoScaleMode.None;ForeColor=UI.Texto;BackColor=UI.Fundo;StartPosition=FormStartPosition.CenterScreen;FormBorderStyle=FormBorderStyle.None;
+ Text="Yumoba v7.0.1";Font=UI.Fonte(13);AutoScaleMode=AutoScaleMode.None;ForeColor=UI.Texto;BackColor=UI.Fundo;StartPosition=FormStartPosition.CenterScreen;FormBorderStyle=FormBorderStyle.None;
   MinimumSize=new Size(800,500);var work=Screen.FromPoint(Cursor.Position).WorkingArea;ClientSize=new Size(Math.Max(800,Math.Min(1230,work.Width-60)),Math.Max(500,Math.Min(765,work.Height-90)));
  imagens.ImageSize=new Size(15,15);imagens.ColorDepth=ColorDepth.Depth32Bit;
  foreach(var k in UI.tipos.Concat(new[]{"Pasta","Início","Nova"})){imagens.Images.Add(k,UI.Icone(k,15));imagens.Images.Add(k+"Aberta",UI.IconeAberta(k,15));}
@@ -3637,8 +3640,8 @@ class Painel:Form{
  b.Anchor=AnchorStyles.Top|AnchorStyles.Right;i++;}
  abas.SelectedIndexChanged+=delegate{Marcar(false);ReativarAba(abas.SelectedTab);};abas.ControlRemoved+=delegate{PintarAbas();};
  SegundaArea();
- Controls.Add(divisao);Controls.Add(inf);Controls.Add(faixa);Controls.Add(menu);faixa.Resize+=delegate{faixa.Height=faixa.Width<890?81:64;};
- Icon=System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);PrepararTela();PaginaInicial();
+ Controls.Add(divisao);Controls.Add(inf);Controls.Add(faixa);Controls.Add(menu);faixa.Resize+=delegate{AlturaFerramentas();};
+ EstiloJanela();PrepararTela();PaginaInicial();
  FormClosing+=delegate(object sender,FormClosingEventArgs e){
  if((fixada!=null||abas.TabCount>1)&&YumobaMessage.Show("Encerrar todas as sessões abertas?","Yumoba",MessageBoxButtons.YesNo)!=DialogResult.Yes){e.Cancel=true;return;}
  if(telaCheia)RestaurarTela();Reunir(false);while(abas.TabCount>1)Fechar(abas.TabPages[1]);};
@@ -3646,7 +3649,35 @@ class Painel:Form{
  if(File.Exists(favoritos))recentes=File.ReadLines(favoritos).Take(9).ToList();
  Mostrar();
  }
- public Painel(){Disposed+=delegate{menusDinamicos.Dispose();};Construir();}
+ Bitmap logoInicio;
+ Icon iconeAtual;
+ void AlturaFerramentas(){faixa.Height=Aparencia.compacta?39:(faixa.Width<950?81:64);}
+ internal void EstiloJanela(){
+  arvore.ItemHeight=Aparencia.Alturas[Aparencia.espaco];
+  menu.Font=UI.Fonte();
+  foreach(var item in menu.Items.OfType<ToolStripMenuItem>())item.DropDown.Font=menu.Font;
+  var velho=iconeAtual;Icon=iconeAtual=Simbolos.Icone(Aparencia.icone);if(velho!=null)velho.Dispose();
+  var rotulo=menu.Items["YumobaMenuLogo"];var ant=rotulo.Image;rotulo.Image=Simbolos.Imagem(Aparencia.icone,20);if(ant!=null)ant.Dispose();
+  var anterior=logoInicio;logoInicio=Simbolos.Imagem(Aparencia.icone,69);
+  if(anterior!=null)anterior.Dispose();
+  if(marca!=null)marca.Invalidate(new Rectangle(174,7,69,69));
+  faixa.SuspendLayout();
+  try{
+   int x=3;
+   foreach(var b in faixa.Controls.OfType<Button>()){
+    if(b.Tag==null)b.Tag=Tuple.Create(b.Bounds,b.Text);
+    var dadosBotao=(Tuple<Rectangle,string>)b.Tag;
+    bool mini=Aparencia.compacta;
+    b.AccessibleName=dadosBotao.Item2;dicas.SetToolTip(b,dadosBotao.Item2);
+    b.TextImageRelation=mini?TextImageRelation.Overlay:TextImageRelation.ImageAboveText;
+    b.Text=mini?"":dadosBotao.Item2;
+    b.Bounds=mini?new Rectangle(x,1,38,35):dadosBotao.Item1;
+    x+=40;
+   }
+   AlturaFerramentas();
+  }finally{faixa.ResumeLayout(true);}
+ }
+ public Painel(){Disposed+=delegate{if(logoInicio!=null)logoInicio.Dispose();if(iconeAtual!=null)iconeAtual.Dispose();menusDinamicos.Dispose();};Construir();}
 
  void ReativarAba(TabPage tab){
   if(tab==null)return;
@@ -3778,7 +3809,7 @@ catch{Fechar(t);throw;}
 
  Application.EnableVisualStyles();
  using(var m=new System.Threading.Mutex(false,@"Local\YumobaV6")){
- bool livre=true;try{livre=m.WaitOne(0);}catch(System.Threading.AbandonedMutexException){}if(!livre){YumobaMessage.Show("Yumoba v7.0 já está aberto.");return;}
+ bool livre=true;try{livre=m.WaitOne(0);}catch(System.Threading.AbandonedMutexException){}if(!livre){YumobaMessage.Show("Yumoba v7.0.1 já está aberto.");return;}
  RegistroLocal.Iniciar(dir);
  Application.ThreadException+=delegate(object sender,System.Threading.ThreadExceptionEventArgs argsErro){RegistroLocal.Erro(argsErro.Exception);YumobaMessage.Show("Falha na interface. Confira a Central de logs antes de continuar.","Yumoba");};
  try{PrepararDev(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Yumoba","v5","perfis.xml"),db);Repositorio.Inicializar(db,()=>Repositorio.Pedir("Desbloquear Yumoba v7",false),true);
@@ -3860,101 +3891,245 @@ static class Idioma {
   {"Oceano","Ocean"},
   {"Ametista","Amethyst"},
   {"Grafite","Graphite"},
+  {"Floresta","Forest"},{"Cobre","Copper"},{"Rubi","Ruby"},{"Eclipse","Eclipse"},
  };
  internal static string T(string texto){string t;return ingles&&texto!=null&&tabelas.TryGetValue(texto,out t)?t:texto;}
 }
+static class Simbolos {
+ internal static readonly string[] Nomes={"Yumoba","Terminal","Órbita","Pulso","Hexa","Aurora"};
+ static Color Cor(int n){return Color.FromArgb(255,Color.FromArgb(n));}
+ internal static Bitmap Imagem(int id,int tamanho){
+  if(id==0){
+   using(var original=UI.CarregarAsset("Marca",tamanho))if(original!=null)return new Bitmap(original);
+  }
+  var img=new Bitmap(tamanho,tamanho);
+  using(var g=Graphics.FromImage(img)){
+   g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+   g.ScaleTransform(tamanho/64f,tamanho/64f);
+   var a=Cor(new[]{0x055966,0x09776a,0x5244c5,0xaf342e,0x12519e,0x943075}[id]);
+   var b=Cor(new[]{0x091421,0x092735,0x24134b,0x4b102a,0x06173d,0x302568}[id]);
+   using(var bg=new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(0,0,64,64),a,b,55f))
+   using(var path=new System.Drawing.Drawing2D.GraphicsPath()){
+    path.AddArc(1,1,28,28,180,90);path.AddArc(35,1,28,28,270,90);path.AddArc(35,35,28,28,0,90);path.AddArc(1,35,28,28,90,90);path.CloseFigure();g.FillPath(bg,path);
+   }
+   using(var p=new Pen(Color.White,5.5f))
+   using(var q=new Pen(Cor(new[]{0x48ffe1,0x69ffce,0xfabfff,0xffc776,0x6aeaff,0xffbb9f}[id]),5)){
+    p.StartCap=p.EndCap=q.StartCap=q.EndCap=System.Drawing.Drawing2D.LineCap.Round;
+    p.LineJoin=q.LineJoin=System.Drawing.Drawing2D.LineJoin.Round;
+    switch(id){
+     case 1:g.DrawLines(p,new[]{new Point(15,17),new Point(30,31),new Point(15,45)});g.DrawLine(q,34,46,49,46);break;
+     case 2:g.TranslateTransform(32,32);g.RotateTransform(-35);g.DrawEllipse(q,-25,-10,50,20);g.FillEllipse(Brushes.White,-11,-11,22,22);g.FillEllipse(Brushes.White,15,-12,8,8);break;
+     case 3:g.DrawLines(q,new[]{new Point(9,34),new Point(20,34),new Point(27,15),new Point(36,49),new Point(43,30),new Point(54,30)});break;
+     case 4:g.DrawPolygon(q,new[]{new Point(32,8),new Point(52,20),new Point(52,44),new Point(32,56),new Point(12,44),new Point(12,20)});g.DrawLines(p,new[]{new Point(23,24),new Point(32,33),new Point(41,24)});g.DrawLine(p,32,33,32,43);break;
+     case 5:g.DrawLines(q,new[]{new Point(11,44),new Point(25,18),new Point(33,32)});g.DrawLines(p,new[]{new Point(25,46),new Point(40,17),new Point(53,44)});break;
+     default:g.DrawLines(p,new[]{new Point(17,16),new Point(32,33),new Point(47,16)});g.DrawLine(q,32,33,32,50);break;
+    }
+   }
+  }
+  return img;
+ }
+ [DllImport("user32.dll")]static extern bool DestroyIcon(IntPtr h);
+ internal static Icon Icone(int id){
+  if(id==0){var original=Icon.ExtractAssociatedIcon(Application.ExecutablePath);if(original!=null)return original;}
+  using(var b=Imagem(id,64)){
+   IntPtr h=b.GetHicon();try{using(var ic=Icon.FromHandle(h))return (Icon)ic.Clone();}finally{DestroyIcon(h);}
+  }
+ }
+ internal static void Exportar(int id,string arquivo){
+  int[] sizes={16,24,32,48,64,128,256};
+  var pngs=new List<byte[]>();
+  foreach(int n in sizes)using(var b=Imagem(id,n))using(var mem=new MemoryStream()){b.Save(mem,System.Drawing.Imaging.ImageFormat.Png);pngs.Add(mem.ToArray());}
+  using(var w=new BinaryWriter(File.Create(arquivo))){
+   w.Write((ushort)0);w.Write((ushort)1);w.Write((ushort)sizes.Length);int pos=6+sizes.Length*16;
+   for(int i=0;i<sizes.Length;i++){
+    byte n=(byte)(sizes[i]%256);w.Write(n);w.Write(n);w.Write((ushort)0);w.Write((ushort)1);w.Write((ushort)32);
+    w.Write(pngs[i].Length);w.Write(pos);pos+=pngs[i].Length;
+   }
+   foreach(var bytes in pngs)w.Write(bytes);
+  }
+ }
+}
+
 static class Aparencia {
+ internal static readonly string[] Familias={"Open Sans","Segoe UI","Arial","Tahoma","Verdana"};
+ internal static readonly int[] Alturas={25,21,30,36};
+ internal static int familia,escala,espaco,acento;
+ internal static Color Destaque(int temaAtual,int cor){
+  return cor==0?cores[temaAtual][5]:Color.FromArgb(255,Color.FromArgb(new[]{0,0x63e9ce,0x88caff,0xdeb2ff,0xffce70,0xff99ad}[cor]));
+ }
+ internal static void Interface(int fam,int tam,int gap,int cor){
+  familia=fam;escala=tam;espaco=gap;acento=cor;
+ }
+ internal static int icone,fonte,tinta;
+ internal static bool compacta;
+ internal static readonly string[] Fontes={"JetBrains Mono","Consolas","Courier New"};
+ internal static readonly string[] Tintas={"Neve","Menta","Âmbar","Celeste"};
+ internal static readonly int[] Texto={0xe2edf6,0x97f5c6,0xffd181,0x9ddaff};
+ internal static Font Mono(int n,int px){return n==0?UI.FonteMono(px):new Font(Fontes[n],px,FontStyle.Regular,GraphicsUnit.Pixel);}
+
  internal static int tema, tamanho=12;
  internal static bool destacar=true;
- internal static readonly string[] nomes={"Original","Oceano","Ametista","Grafite"};
+ internal static readonly string[] nomes={"Original","Oceano","Ametista","Grafite","Floresta","Cobre","Rubi","Eclipse"};
  // Fundo, barra, área, campo, linha, destaque, seleção, terminal, botão principal.
  internal static readonly Color[][] cores=new[]{
   "161d27 243040 1c2736 181a1e 42464c 4edac6 195a5f 101b29 0a6d69",
   "101c30 203a58 172941 101929 385675 76caff 214a75 081425 195b91",
   "211a31 392e50 2d2340 191328 58466d d4a5ff 563779 150f21 704398",
-  "191a1c 323335 252628 141517 494b50 ffc46b 67451d 101113 865018"
+  "191a1c 323335 252628 141517 494b50 ffc46b 67451d 101113 865018",
+  "10231d 1e4032 173128 0b1916 38634c 83efa6 245940 081912 226446",
+  "291d19 482e24 39241f 211815 78503c ffa57a 693923 1b110d 8c4320",
+  "291621 482235 351d2c 21121c 71374e ff8eaa 65263f 190d15 95304d",
+  "08090e 1c1e2a 121421 0d0f17 41465a c0caff 343958 020309 434c88"
  }.Select(row=>row.Split(' ').Select(v=>Color.FromArgb(255,Color.FromArgb(Convert.ToInt32(v,16)))).ToArray()).ToArray();
  internal static Color Terminal{get{return cores[tema][7];}}
  internal static Color Botao{get{return cores[tema][8];}}
  static void Definir(int i,int px,bool realce){
   tema=i;tamanho=px;destacar=realce;var c=cores[i];
-  UI.Fundo=c[0];UI.Barra=c[1];UI.Area=c[2];UI.Campo=c[3];UI.Linha=c[4];UI.Azul=c[5];UI.Ativo=c[6];
+  UI.Fundo=c[0];UI.Barra=c[1];UI.Area=c[2];UI.Campo=c[3];UI.Linha=c[4];UI.Azul=Destaque(i,acento);UI.Ativo=c[6];
  }
  internal static void Ler(string dir){
   try{
    var path=Path.Combine(dir,"aparencia.ini");if(!File.Exists(path)||new FileInfo(path).Length>128)return;var v=File.ReadAllLines(path);int i,px;bool realce;
-   if((v.Length==3||v.Length==4)&&Int32.TryParse(v[0],out i)&&i>=0&&i<cores.Length&&Int32.TryParse(v[1],out px)&&px>=10&&px<=24&&Boolean.TryParse(v[2],out realce)){Definir(i,px,realce);Idioma.ingles=v.Length==4&&v[3]=="en";}
+   if((v.Length==3||v.Length==4||v.Length==8||v.Length==12)&&Int32.TryParse(v[0],out i)&&i>=0&&i<cores.Length&&Int32.TryParse(v[1],out px)&&px>=10&&px<=24&&Boolean.TryParse(v[2],out realce)){int logo=0,f=0,t=0;bool mini=false;
+    if(v.Length>=8&&(!int.TryParse(v[4],out logo)||logo<0||logo>=Simbolos.Nomes.Length||
+     !int.TryParse(v[5],out f)||f<0||f>=Fontes.Length||!int.TryParse(v[6],out t)||t<0||t>=Texto.Length||!bool.TryParse(v[7],out mini)))return;
+    int fam=0,tam=0,gap=0,cor=0;
+    if(v.Length==12&&(!int.TryParse(v[8],out fam)||fam<0||fam>=Familias.Length||
+      !int.TryParse(v[9],out tam)||tam<0||tam>3||!int.TryParse(v[10],out gap)||gap<0||gap>=Alturas.Length||
+      !int.TryParse(v[11],out cor)||cor<0||cor>5))return;
+    Interface(fam,tam,gap,cor);
+    Definir(i,px,realce);Idioma.ingles=v.Length>=4&&v[3]=="en";icone=logo;fonte=f;tinta=t;compacta=mini;}
   }catch(IOException){}catch(UnauthorizedAccessException){}
  }
  static Color Trocar(Color c,Color[] anterior){
-  int k=Array.IndexOf(anterior,c);return k<0?c:cores[tema][k];
+  int k=Array.IndexOf(anterior,c);return k<0?c:k==5?UI.Azul:cores[tema][k];
  }
  static void Atualizar(Control c,Color[] anterior){
   if(c.IsDisposed||c is AxHost)return;
   var terminal=c as Shell;
   if(terminal!=null){terminal.AplicarAparencia();return;}
+  UI.RefazerFonte(c);
   var fundo=Trocar(c.BackColor,anterior);if(fundo!=c.BackColor)c.BackColor=fundo;
   var texto=Trocar(c.ForeColor,anterior);if(texto!=c.ForeColor)c.ForeColor=texto;
   var b=c as Button;if(b!=null)b.FlatAppearance.MouseOverBackColor=UI.Ativo;
   if(c.HasChildren)foreach(Control child in c.Controls)Atualizar(child,anterior);
   c.Invalidate();
  }
- internal static void Salvar(Control painel,string dir,int i,int px,bool realce,bool ingles){
+ internal static void Salvar(Control painel,string dir,int i,int px,bool realce,bool ingles,int logo=0,int f=0,int t=0,bool mini=false,int fam=0,int tam=0,int gap=0,int cor=0){
   Directory.CreateDirectory(dir);
   string path=Path.Combine(dir,"aparencia.ini");
-  File.WriteAllLines(path,new[]{i.ToString(),px.ToString(),realce.ToString(),ingles?"en":"pt"});
+  File.WriteAllLines(path,new[]{i.ToString(),px.ToString(),realce.ToString(),ingles?"en":"pt",logo.ToString(),f.ToString(),t.ToString(),mini.ToString(),fam.ToString(),tam.ToString(),gap.ToString(),cor.ToString()});
+  icone=logo;fonte=f;tinta=t;compacta=mini;
 
-  var anterior=cores[tema];Definir(i,px,realce);Atualizar(painel,anterior);
+  var anterior=(Color[])cores[tema].Clone();anterior[5]=UI.Azul;
+  Interface(fam,tam,gap,cor);Definir(i,px,realce);
+  painel.SuspendLayout();
+  try{Atualizar(painel,anterior);}finally{painel.ResumeLayout(true);}
+  var janela=painel as Painel;if(janela!=null)janela.EstiloJanela();
  }
  internal static void Abrir(Form painel,string dir){
   using(var f=new Preferencias(painel,dir))f.ShowDialog(painel);
  }
 }
 class Preferencias:YumobaWindow {
- int escolha=Aparencia.tema;
- Button[] temas=new Button[Aparencia.nomes.Length];
+ int escolha=Aparencia.tema,logo=Aparencia.icone;
+ Button[] temas=new Button[Aparencia.nomes.Length],logos=new Button[Simbolos.Nomes.Length];
  NumericUpDown pixels;
- CheckBox realce;
+ CheckBox realce,en,mini;
  Panel previa;
- void Selecionar(int indice){
-  escolha=indice;
+ ComboBox fonte,tinta,familia,escala,espaco,acento;
+ string T(string pt,string english){return Idioma.ingles?english:pt;}
+ void Titulo(string txt,int x,int y,int w){
+  var l=UI.TextoEm(this,txt,x,y,w,24,true);l.TextAlign=ContentAlignment.MiddleLeft;
+ }
+ ComboBox Lista(string nome,string[] itens,int valor,int x,int y,int w){
+  var c=UI.Por(this,new ComboBox{Name=nome,AccessibleName=nome,DropDownStyle=ComboBoxStyle.DropDownList,FlatStyle=FlatStyle.Flat,BackColor=UI.Barra,ForeColor=UI.Texto,Font=UI.Fonte(14)},x,y,w,30);
+  c.DrawMode=DrawMode.OwnerDrawFixed;c.ItemHeight=22;
+  c.DrawItem+=delegate(object sender,DrawItemEventArgs e){
+   if(e.Index<0)return;
+   using(var bg=new SolidBrush((e.State&DrawItemState.Selected)!=0?UI.Ativo:UI.Barra))e.Graphics.FillRectangle(bg,e.Bounds);
+   TextRenderer.DrawText(e.Graphics,c.Items[e.Index].ToString(),c.Font,e.Bounds,UI.Texto,TextFormatFlags.VerticalCenter|TextFormatFlags.Left);
+  };
+  c.Items.AddRange(itens);c.SelectedIndex=valor;c.SelectedIndexChanged+=delegate{previa.Invalidate();};return c;
+ }
+ void Selecionar(int indice,int marca){
+  escolha=indice;logo=marca;
   for(int k=0;k<temas.Length;k++){
    var b=temas[k];b.FlatAppearance.BorderSize=k==indice?2:1;
    b.FlatAppearance.BorderColor=Aparencia.cores[k][k==indice?5:4];
    b.Text=(k==indice?"✓  ":"")+Idioma.T(Aparencia.nomes[k]);
   }
+  for(int k=0;k<logos.Length;k++){
+   var b=logos[k];b.FlatAppearance.BorderSize=k==logo?2:1;
+   b.FlatAppearance.BorderColor=k==logo?Aparencia.cores[escolha][5]:UI.Linha;
+   b.BackColor=k==logo?Aparencia.cores[escolha][1]:UI.Area;
+  }
   previa.Invalidate();
  }
+ void Exportar(){
+  using(var dlg=new SaveFileDialog{Title=T("Exportar ícone","Export icon"),Filter="Windows (*.ico)|*.ico",DefaultExt="ico",AddExtension=true,FileName="Yumoba-"+Simbolos.Nomes[logo]+".ico"}){
+   if(dlg.ShowDialog(this)==DialogResult.OK)Simbolos.Exportar(logo,dlg.FileName);
+  }
+ }
  internal Preferencias(Form painel,string dir){
-  Text=Idioma.T("Personalizar");ClientSize=new Size(596,470);StartPosition=FormStartPosition.CenterParent;ShowInTaskbar=false;
-  UI.TextoEm(this,Idioma.T("Tema da interface"),22,14,270,24,true).TextAlign=ContentAlignment.MiddleLeft;
+  Text=Idioma.T("Personalizar");ClientSize=new Size(748,628);StartPosition=FormStartPosition.CenterParent;ShowInTaskbar=false;
+  Titulo(Idioma.T("Tema da interface"),22,12,300);
   for(int k=0;k<temas.Length;k++){
    int id=k;var c=Aparencia.cores[k];
-   var b=temas[k]=UI.Btn(this,"",22+k*140,46,132,49,()=>Selecionar(id));
+   var b=temas[k]=UI.Btn(this,"",22+k%4*178,43+k/4*41,170,34,()=>Selecionar(id,logo));
    b.Name="Tema"+k;b.BackColor=c[2];b.ForeColor=c[5];b.FlatAppearance.MouseOverBackColor=c[6];
   }
-  UI.TextoEm(this,Idioma.T("Fonte do SSH (px)"),22,111,137,30,true).TextAlign=ContentAlignment.MiddleLeft;
-  pixels=UI.Por(this,new NumericUpDown{AccessibleName="Fonte do SSH em pixels",Minimum=10,Maximum=24,Value=Aparencia.tamanho,BackColor=UI.Campo,ForeColor=UI.Texto,Font=UI.Fonte(16)},162,113,70,28);
-  realce=UI.Check(this,Idioma.T("Destacar palavras e caminhos no SSH"),269,113,305,Aparencia.destacar);
-  previa=UI.Por(this,new Panel(),22,156,552,193);
+  Titulo(T("Ícone do aplicativo","App icon"),22,133,245);
+  var exportar=UI.Btn(this,T("Exportar .ico","Export .ico"),599,129,127,28,Exportar);
+  exportar.ForeColor=UI.Azul;exportar.BackColor=UI.Area;
+  for(int k=0;k<logos.Length;k++){
+   int id=k;var b=logos[k]=UI.Btn(this,Simbolos.Nomes[k],22+k*119,165,109,69,()=>Selecionar(escolha,id));
+   b.Name="Icone"+k;b.Image=Simbolos.Imagem(k,34);b.TextImageRelation=TextImageRelation.ImageAboveText;
+   b.Disposed+=delegate{b.Image.Dispose();};b.FlatAppearance.MouseOverBackColor=UI.Ativo;
+  }
+  Titulo(T("Fonte do terminal","Terminal font"),22,249,185);
+  Titulo(T("Letra (px)","Size (px)"),216,249,100);
+  Titulo(T("Texto padrão","Default text"),332,249,140);
+  fonte=Lista("Fonte",Aparencia.Fontes,Aparencia.fonte,22,279,180);
+  pixels=UI.Por(this,new NumericUpDown{AccessibleName="Fonte do SSH em pixels",Minimum=10,Maximum=24,Value=Aparencia.tamanho,BackColor=UI.Campo,ForeColor=UI.Texto,Font=UI.Fonte(15)},216,279,100,27);
+  tinta=Lista("Texto",Idioma.ingles?new[]{"Snow","Mint","Amber","Sky"}:Aparencia.Tintas,Aparencia.tinta,332,279,142);
+  realce=UI.Check(this,T("Destacar palavras no SSH","Highlight SSH keywords"),493,251,232,Aparencia.destacar);
+  mini=UI.Check(this,T("Barra compacta","Compact toolbar"),493,279,232,Aparencia.compacta);
+  Titulo(T("Fonte da interface","Interface font"),22,319,187);
+  Titulo(T("Tamanho","Size"),216,319,100);
+  Titulo(T("Espaço entre sessões","Session spacing"),332,319,188);
+  Titulo(T("Cor de destaque","Accent color"),538,319,188);
+  familia=Lista("Interface",Aparencia.Familias,Aparencia.familia,22,347,180);
+  escala=Lista("Escala",new[]{"13 px","12 px","14 px","15 px"},Aparencia.escala,216,347,100);
+  espaco=Lista("Espaco",Idioma.ingles?new[]{"Standard","Compact","Comfortable","Wide"}:new[]{"Padrão","Compacto","Confortável","Amplo"},Aparencia.espaco,332,347,190);
+  acento=Lista("Acento",Idioma.ingles?new[]{"Theme","Mint","Sky","Lilac","Gold","Rose"}:new[]{"Do tema","Menta","Celeste","Lilás","Dourado","Rosa"},Aparencia.acento,538,347,188);
+  previa=UI.Por(this,new Panel(),22,389,704,139);
   previa.Paint+=delegate(object sender,PaintEventArgs e){
    var g=e.Graphics;var c=Aparencia.cores[escolha];g.Clear(c[7]);
-   using(var barra=new SolidBrush(c[1]))g.FillRectangle(barra,0,0,552,34);
-   using(var linha=new SolidBrush(c[5]))g.FillRectangle(linha,0,32,150,2);
-   TextRenderer.DrawText(g,Idioma.T("SSH   /   Prévia"),Font,new Point(14,8),UI.Texto);
-   TextRenderer.DrawText(g,Idioma.T(Aparencia.nomes[escolha]),Font,new Point(448,8),c[5]);
-   using(var mono=UI.FonteMono((int)pixels.Value)){
-    string[] linhas={"dev@servidor:~ $ pwd","/home/dev/projetos","status: running","dev@servidor:~ $ _"};
-    var tons=new[]{Color.FromArgb(53,217,239),Color.FromArgb(101,173,255),Color.FromArgb(86,214,154),Color.FromArgb(53,217,239)};
-    for(int j=0;j<4;j++)TextRenderer.DrawText(g,linhas[j],mono,new Point(14,46+j*35),realce.Checked?tons[j]:UI.Texto);
+   using(var barra=new SolidBrush(c[1]))g.FillRectangle(barra,0,0,704,32);
+   var corAtiva=Aparencia.Destaque(escolha,acento.SelectedIndex);
+   using(var linha=new SolidBrush(corAtiva))g.FillRectangle(linha,0,30,154,2);
+   g.DrawImage(logos[logo].Image,12,5,21,21);
+   using(var amostra=UI.FonteInterface(familia.SelectedIndex,escala.SelectedIndex,13,false))
+    TextRenderer.DrawText(g,T("Início    /    Sessões    /    Terminal","Home    /    Sessions    /    Terminal"),amostra,new Point(40,6),UI.Texto);
+   TextRenderer.DrawText(g,Idioma.T(Aparencia.nomes[escolha]),Font,new Rectangle(510,0,180,30),corAtiva,TextFormatFlags.Right|TextFormatFlags.VerticalCenter);
+   using(var mono=Aparencia.Mono(fonte.SelectedIndex,(int)pixels.Value)){
+    var cor=Color.FromArgb(255,Color.FromArgb(Aparencia.Texto[tinta.SelectedIndex]));
+    var flags=TextFormatFlags.NoPadding|TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix;
+    int dy=Math.Min(32,Math.Max(22,mono.Height+1));
+    TextRenderer.DrawText(g,"dev@servidor:~ $ uptime",mono,new Point(15,38),cor,flags);
+    TextRenderer.DrawText(g,"14:32   •   3 users   •   load: 0.24",mono,new Point(15,38+dy),cor,flags);
+    TextRenderer.DrawText(g,"status: ",mono,new Point(15,38+2*dy),cor,flags);
+    int x=TextRenderer.MeasureText(g,"status: ",mono,new Size(500,36),flags).Width;
+    TextRenderer.DrawText(g,"running",mono,new Point(15+x,38+2*dy),realce.Checked?Color.FromArgb(86,214,154):cor,flags);
    }
   };
   pixels.ValueChanged+=delegate{previa.Invalidate();};realce.CheckedChanged+=delegate{previa.Invalidate();};
-  var en=UI.Check(this,"English menus and toolbar (preview) • Reinicie para mudar o idioma",22,364,550,Idioma.ingles);
-  UI.Btn(this,Idioma.T("Restaurar padrão"),22,418,155,34,()=>{en.Checked=false;pixels.Value=12;realce.Checked=true;Selecionar(0);});
-  CancelButton=UI.Btn(this,Idioma.T("Cancelar"),343,418,105,34,()=>{DialogResult=DialogResult.Cancel;});
-  AcceptButton=UI.Btn(this,Idioma.T("Aplicar"),458,418,116,34,()=>{Aparencia.Salvar(painel,dir,escolha,(int)pixels.Value,realce.Checked,en.Checked);DialogResult=DialogResult.OK;},true);
-  Selecionar(escolha);
+  en=UI.Check(this,T("Menus em inglês (prévia)  •  Reinicie para mudar o idioma","English menus (preview)  •  Restart to change language"),22,535,693,Idioma.ingles);
+  UI.Btn(this,Idioma.T("Restaurar padrão"),22,574,174,36,()=>{familia.SelectedIndex=escala.SelectedIndex=espaco.SelectedIndex=acento.SelectedIndex=0;en.Checked=false;mini.Checked=false;fonte.SelectedIndex=tinta.SelectedIndex=0;pixels.Value=12;realce.Checked=true;Selecionar(0,0);});
+  CancelButton=UI.Btn(this,Idioma.T("Cancelar"),494,574,109,36,()=>{DialogResult=DialogResult.Cancel;});
+  AcceptButton=UI.Btn(this,Idioma.T("Aplicar"),613,574,113,36,()=>{Aparencia.Salvar(painel,dir,escolha,(int)pixels.Value,realce.Checked,en.Checked,logo,fonte.SelectedIndex,tinta.SelectedIndex,mini.Checked,familia.SelectedIndex,escala.SelectedIndex,espaco.SelectedIndex,acento.SelectedIndex);DialogResult=DialogResult.OK;},true);
+  Selecionar(escolha,logo);
  }
 }
 
@@ -3970,7 +4145,20 @@ static class UI {
   }catch{}
  }
  public static Color Fundo=Color.FromArgb(22,29,39),Barra=Color.FromArgb(36,48,64),Area=Color.FromArgb(28,39,54),Campo=Color.FromArgb(24,26,30),Linha=Color.FromArgb(66,70,76),Texto=Color.FromArgb(238,240,243),Fraco=Color.FromArgb(172,181,193),Azul=Color.FromArgb(78,218,198),Verde=Color.FromArgb(122,216,153),Ouro=Color.FromArgb(249,191,94),Ativo=Color.FromArgb(25,90,95);
- public static Font Fonte(float size=13,bool bold=false){return new Font(fonteInter??FontFamily.GenericSansSerif,size,bold?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel);}
+ static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Font,Tuple<float,bool,int,int>> fontesUI=new System.Runtime.CompilerServices.ConditionalWeakTable<Font,Tuple<float,bool,int,int>>();
+ internal static Font FonteInterface(int familia,int escala,float size,bool bold){
+  var estilo=bold?FontStyle.Bold:FontStyle.Regular;
+  float ajustado=size+(size>22?0:new[]{0,-1,1,2}[escala]);
+  return familia==0?new Font(fonteInter??FontFamily.GenericSansSerif,ajustado,estilo,GraphicsUnit.Pixel):new Font(Aparencia.Familias[familia],ajustado,estilo,GraphicsUnit.Pixel);
+ }
+ public static Font Fonte(float size=13,bool bold=false){
+  var f=FonteInterface(Aparencia.familia,Aparencia.escala,size,bold);
+  fontesUI.Add(f,Tuple.Create(size,bold,Aparencia.familia,Aparencia.escala));return f;
+ }
+ internal static void RefazerFonte(Control c){
+  Tuple<float,bool,int,int> estilo;
+  if(fontesUI.TryGetValue(c.Font,out estilo)&&(estilo.Item3!=Aparencia.familia||estilo.Item4!=Aparencia.escala))c.Font=Fonte(estilo.Item1,estilo.Item2);
+ }
  public static Font FonteMono(float size=13,bool bold=false){return new Font(fonteMono??FontFamily.GenericMonospace,size,bold?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel);}
  public static void Tentar(Action a){try{a();}catch(Exception e){RegistroLocal.Erro(e);YumobaMessage.Show(e.Message,"Yumoba v7",MessageBoxButtons.OK,MessageBoxIcon.Information);}}
  public static T Por<T>(Control p,T c,int x,int y,int w,int h) where T:Control{
@@ -4094,9 +4282,7 @@ static class UI {
   var b=Btn(p,Idioma.T(nome),x,y,w,h,a);b.BackColor=Barra;b.Image=Icone(nome,23);b.TextImageRelation=TextImageRelation.ImageAboveText;b.Font=Fonte(11);b.Margin=Padding.Empty;
  b.Disposed+=delegate{b.Image.Dispose();};return b;}
  public static void Limpar(Control p){while(p.Controls.Count>0)p.Controls[0].Dispose();}
- public static void Marca(Graphics g,int x,int y,float escala){
-  using(var img=CarregarAsset("Marca",Math.Max(1,(int)(64*escala))))if(img!=null)g.DrawImage(img,x,y,img.Width,img.Height);
- }
+
 }
 class Escuro:ToolStripProfessionalRenderer {
  public Escuro(){RoundedEdges=false;}
@@ -4141,11 +4327,11 @@ class Editor:YumobaWindow {
  string perfilOriginal="";
  bool preservada,editando;
  public Editor(List<Perfil> dados,Perfil atual,bool copia,string padrao,Func<Perfil> novo){
- Icon=Icon.ExtractAssociatedIcon(typeof(Painel).Assembly.Location);original=atual;duplicar=copia;perfis=dados;novoGateway=novo;
+ Icon=Simbolos.Icone(Aparencia.icone);original=atual;duplicar=copia;perfis=dados;novoGateway=novo;
  var p=atual??new Perfil{Tipo=padrao};
  perfilOriginal=p.Tipo;
  preservada=!copia&&!String.IsNullOrEmpty(p.Segredo);
- Text=(atual==null?"Nova sessão":copia?"Duplicar sessão":"Editar sessão")+"   •   Yumoba v7.0.0";
+ Text=(atual==null?"Nova sessão":copia?"Duplicar sessão":"Editar sessão")+"   •   Yumoba v7.0.1";
  BackColor=UI.Fundo;ForeColor=UI.Texto;Font=UI.Fonte();AutoScaleMode=AutoScaleMode.None;
  StartPosition=FormStartPosition.CenterParent;ShowInTaskbar=false;MinimizeBox=false;MinimumSize=new Size(580,390);
  var wa=Screen.FromPoint(Cursor.Position).WorkingArea;
@@ -4214,7 +4400,7 @@ class Editor:YumobaWindow {
  resolucao.SelectedIndex=Math.Min(resolucao.Items.Count-1,Math.Max(0,p.Resolucao));
  copiar=UI.Check(desk,"Copiar e colar nos dois sentidos",16,126,348,p.CopiarRdp);
  imprimir=UI.Check(desk,"Redirecionar impressoras",376,126,344,p.ImprimirRdp);
- UI.TextoEm(desk,"Ctrl+C e Ctrl+V entre este computador e o remoto. Reconecte para aplicar. A política do servidor pode bloquear o recurso.",16,171,723,40).ForeColor=UI.Fraco;
+ UI.TextoEm(desk,"Ativo por padrão. O servidor pode ler a área de transferência local. Desmarque para bloquear neste perfil. A política do servidor pode restringir o recurso.",16,171,723,40).ForeColor=UI.Fraco;
 
  var term=Pagina("Terminal");
  caixaX=UI.Check(term,"X11: iniciar VcXsrv autenticado e encaminhar gráficos SSH",16,176,730,p.X11);

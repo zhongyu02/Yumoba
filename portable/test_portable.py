@@ -64,7 +64,9 @@ class Tests(unittest.TestCase):
 
     def test_clipboard(self):
         from terminal import paste_text
-        self.assertIn("-clipboard", command(dict(EXAMPLE, type="RDP")))
+        self.assertIn("/clipboard:direction-to:all,files-to:off", command(dict(EXAMPLE, type="RDP")))
+        self.assertIn("/clipboard:direction-to:all,files-to:off", command(dict(EXAMPLE, type="RDP", clipboard=False)))
+        self.assertIn("-clipboard", command(dict(EXAMPLE, type="RDP", clipboard_disabled=True)))
         self.assertIn("/clipboard:direction-to:all,files-to:off", command(dict(EXAMPLE, type="RDP", clipboard=True)))
         self.assertEqual(paste_text("olá\r\n", lambda: False), "olá".encode())
         self.assertEqual(paste_text("um\ndois", lambda: False), b"")
@@ -160,6 +162,16 @@ class Tests(unittest.TestCase):
             def save(self, items):
                 self.items = items
         view = App(root, Fake())
+        from yumoba import load_look
+        view.look_path=Path.cwd()/(os.urandom(10).hex()+".ini")
+        self.addCleanup(view.look_path.unlink,missing_ok=True)
+        view.customize()
+        prefs=next(w for w in root.winfo_children() if isinstance(w,tk.Toplevel))
+        for idx,n in enumerate((1,2,3,2)):
+            prefs.grid_slaves(row=idx,column=1)[0].current(n)
+        prefs.grid_slaves(row=4,column=1)[0].invoke()
+        self.assertEqual(load_look(view.look_path),[1,2,3,2])
+        self.assertEqual(int(ttk.Style(root).lookup("Treeview","rowheight")),42)
         view.query.set("missing")
         self.assertFalse(view.tree.get_children())
         view.query.set("")
