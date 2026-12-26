@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
@@ -13,12 +13,12 @@ using System.Text;
 using System.Security.Cryptography;
 using System.Runtime.InteropServices;
 
-[assembly: System.Reflection.AssemblyTitle("Yumoba v6.13.8")]
+[assembly: System.Reflection.AssemblyTitle("Yumoba v6.13.9")]
 [assembly: System.Reflection.AssemblyProduct("Yumoba")]
 [assembly: System.Reflection.AssemblyDescription("Cliente de sessões para Windows")]
-[assembly: System.Reflection.AssemblyVersion("6.13.8.0")]
-[assembly: System.Reflection.AssemblyFileVersion("6.13.8.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("6.13.8")]
+[assembly: System.Reflection.AssemblyVersion("6.13.9.0")]
+[assembly: System.Reflection.AssemblyFileVersion("6.13.9.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("6.13.9")]
 
 class DesktopRdp:AxHost {
  public DesktopRdp():base("A0C63C30-F08D-4AB4-907C-34905D770C7D"){}
@@ -1126,14 +1126,19 @@ if(ch==27){state=1;sequence="";return;}
  [DllImport("user32.dll")]static extern IntPtr SendMessage(IntPtr h,int msg,IntPtr w,IntPtr l);
  int FirstLine(){return (int)SendMessage(Handle,206,IntPtr.Zero,IntPtr.Zero);}
  void ScrollLines(int delta){SendMessage(Handle,182,IntPtr.Zero,(IntPtr)delta);}
+ bool AtBottom(){
+  if(TextLength==0)return true;
+  var p=GetPositionFromCharIndex(TextLength-1);
+  return p.Y>=0&&p.Y+Font.Height<=ClientSize.Height+2;
+ }
  protected override void OnMouseWheel(MouseEventArgs e){
   base.OnMouseWheel(e);
-  follow=e.Delta<0?false:FirstLine()+lines>=GetLineFromCharIndex(TextLength)+1;
+  follow=AtBottom();
  }
  protected override void WndProc(ref Message m){
   if(m.Msg==0x007B&&conectado){UI.Tentar(ColarTexto);m.Result=IntPtr.Zero;return;}
   base.WndProc(ref m);
-  if(m.Msg==277&&!painting&&IsHandleCreated)follow=FirstLine()+lines>=GetLineFromCharIndex(TextLength)+1;
+  if(m.Msg==277&&!painting&&IsHandleCreated)follow=AtBottom();
  }
   protected override void OnMouseUp(MouseEventArgs e){base.OnMouseUp(e);if(e.Button==MouseButtons.Left&&SelectionLength>0)UI.Tentar(CopiarTexto);}
  int previousOffset=-1;
@@ -1178,7 +1183,7 @@ if(ch==27){state=1;sequence="";return;}
     }else{
      Select(Math.Min(caret,TextLength),0);
      ScrollLines((normal==null?history.Count:0)-FirstLine());
-     if(showCursor)ScrollToCaret();
+     if(normal==null&&screen.y==last)SendMessage(Handle,277,(IntPtr)7,IntPtr.Zero);else if(showCursor)ScrollToCaret();
      if(Visible&&ClientSize.Height>Font.Height){
       int overflow=GetPositionFromCharIndex(SelectionStart).Y+Font.Height+2-ClientSize.Height;
       if(overflow>0)ScrollLines(1+overflow/Font.Height);
@@ -1471,7 +1476,23 @@ done".Replace("\r","");
   }
  }
 
- void Log(string t){if(fim||IsDisposed||!IsHandleCreated)return;try{BeginInvoke((Action)delegate{if(!fim){Escrever(t);if(!conectado&&strip!=null)strip.Text="  SSH   •   Desconectado";}});}catch(InvalidOperationException){}}
+ readonly object logLock=new object();
+ StringBuilder pendingLog;
+ void Log(string t){
+  if(fim||IsDisposed||!IsHandleCreated)return;
+  lock(logLock){
+   if(pendingLog!=null&&pendingLog.Length+t.Length<=32768){pendingLog.Append(t);return;}
+   var batch=pendingLog=new StringBuilder(t);
+   try{
+    BeginInvoke((Action)delegate{
+     lock(logLock){if(pendingLog==batch)pendingLog=null;}
+     if(fim||IsDisposed)return;
+     Escrever(batch.ToString());
+     if(!conectado&&strip!=null)strip.Text="  SSH   •   Desconectado";
+    });
+   }catch(InvalidOperationException){pendingLog=null;}
+  }
+ }
  static void Ok(int code,string msg){if(code!=0)throw new Exception(msg+" ("+code+")");}
  public void Abrir(Perfil p,string dir,bool debug){
  loginSalto=p.Usuario;origemSalto=p.Host;CtrlH=p.CtrlH; Preparar();Medir();Focus();Escrever("Conectando a "+p.Host+"…\n");
@@ -2275,10 +2296,10 @@ class Painel:Form{
  [System.Runtime.InteropServices.DllImport("dwmapi.dll", PreserveSig=true)]
  static extern int DwmSetWindowAttribute(IntPtr hwnd,int atributo,ref int valor,int tamanho);
  protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);try{int corBorda=10|(13<<8)|(18<<16);DwmSetWindowAttribute(Handle,34,ref corBorda,sizeof(int));}catch{}}
-  protected override CreateParams CreateParams{get{var cp=base.CreateParams;cp.Style|=0x00040000;return cp;}}
+  protected override CreateParams CreateParams{get{var cp=base.CreateParams;if(telaCheia)cp.Style&=~0x00040000;else cp.Style|=0x00040000;return cp;}}
   const int WM_NCHITTEST=0x84,HTLEFT=10,HTRIGHT=11,HTTOP=12,HTTOPLEFT=13,HTTOPRIGHT=14,HTBOTTOM=15,HTBOTTOMLEFT=16,HTBOTTOMRIGHT=17;
   protected override void WndProc(ref Message m){
-   if(m.Msg==WM_NCHITTEST&&WindowState==FormWindowState.Normal){
+   if(!telaCheia&&m.Msg==WM_NCHITTEST&&WindowState==FormWindowState.Normal){
     long lp=m.LParam.ToInt64();var p=PointToClient(new Point(unchecked((short)(lp&0xffff)),unchecked((short)((lp>>16)&0xffff))));const int e=7;
     bool l=p.X<e,r=p.X>=ClientSize.Width-e,t=p.Y<e,b=p.Y>=ClientSize.Height-e;
     if(t&&l)m.Result=(IntPtr)HTTOPLEFT;else if(t&&r)m.Result=(IntPtr)HTTOPRIGHT;
@@ -2301,7 +2322,7 @@ class Painel:Form{
    return coluna>=Visiveis()||primeiro+coluna>=abas.TabCount||pos<142;
   }
   void MenuMouseDown(object sender,MouseEventArgs e){
-   var barra=sender as Control;if(e.Button!=MouseButtons.Left||barra==null||!AreaLivreDaBarra(barra,e.Location))return;
+   var barra=sender as Control;if(telaCheia||e.Button!=MouseButtons.Left||barra==null||!AreaLivreDaBarra(barra,e.Location))return;
    menuInicioMouse=Cursor.Position;menuInicioTamanho=Size;menuOffset=new Point(Cursor.Position.X-Left,Cursor.Position.Y-Top);
    menuRestaurarAoArrastar=WindowState==FormWindowState.Maximized;
    menuRedimensionando=(ModifierKeys&Keys.Control)!=0;menuMovendo=!menuRedimensionando;barraEmArraste=barra;barra.Capture=true;
@@ -2324,7 +2345,7 @@ class Painel:Form{
    }
   }
   void MenuMouseUp(object sender,MouseEventArgs e){if(e.Button==MouseButtons.Left&&sender==barraEmArraste){barraEmArraste.Capture=false;barraEmArraste=null;menuMovendo=false;menuRedimensionando=false;menuRestaurarAoArrastar=false;}}
- void AlternarMaximizar(){
+ void AlternarMaximizar(){if(telaCheia){RestaurarTela();return;}
   WindowState=WindowState==FormWindowState.Maximized?FormWindowState.Normal:FormWindowState.Maximized;
  }
  ToolStripButton ControleJanela(string nome,string icone,Action acao){
@@ -2448,7 +2469,7 @@ class Painel:Form{
  AtualizarHome();Estado();
  }
  void Estado(){
- var p=Contexto();status.Text="  "+(p==null?"Yumoba  •  v6.13.8":p.Tipo+"     "+p.Nome+"     "+p.Host+(String.IsNullOrEmpty(p.Porta)?"":"  ·  "+p.Porta)+(String.IsNullOrEmpty(p.Via)?"":"     via gateway SSH"))+"      |      "+Math.Max(0,abas.TabPages.Count-1+(fixada==null?0:1))+" abas abertas";
+ var p=Contexto();status.Text="  "+(p==null?"Yumoba  •  v6.13.9":p.Tipo+"     "+p.Nome+"     "+p.Host+(String.IsNullOrEmpty(p.Porta)?"":"  ·  "+p.Porta)+(String.IsNullOrEmpty(p.Via)?"":"     via gateway SSH"))+"      |      "+Math.Max(0,abas.TabPages.Count-1+(fixada==null?0:1))+" abas abertas";
  }
  void AtualizarHome(){
  if(atalhos==null)return;
@@ -2613,7 +2634,7 @@ class Painel:Form{
  try{
  SuspendLayout();
  try{
- WindowState=FormWindowState.Normal;FormBorderStyle=FormBorderStyle.None;
+ WindowState=FormWindowState.Normal;UpdateStyles();
  if(sessao){
  menu.Hide();faixa.Hide();status.Parent.Hide();barraAbas.Parent.Hide();topoSec.Hide();divisao.Panel1Collapsed=true;
  if(direita)duas.Panel1Collapsed=true;else duas.Panel2Collapsed=true;
@@ -2656,14 +2677,14 @@ class Painel:Form{
  duas.Panel1Collapsed=painel1Oculto;duas.Panel2Collapsed=painel2Oculto;
  divisao.Panel1Collapsed=lateralOculta;topoSec.Visible=true;
  barraAbas.Parent.Show();status.Parent.Show();faixa.Show();menu.Show();
- FormBorderStyle=FormBorderStyle.None;Bounds=posicao;WindowState=janela;
+ UpdateStyles();Bounds=posicao;WindowState=janela;
  }finally{ResumeLayout(true);restaurando=false;}
  }
  }
 
 
  void Ajuda(){
- YumobaMessage.Show(this,"Yumoba v6.13.8"+Environment.NewLine+Environment.NewLine+"Ctrl+Shift+J    SSH via servidor atual na mesma aba\nCtrl+Shift+C / V    Copiar e colar em SSH\nRDP    Ative Copiar na barra e use Ctrl+C / V\nCtrl+N    Nova sessão\nCtrl+E    Editar sessão\nCtrl+W    Fechar aba fora do terminal\nCtrl+Shift+D    Dividir ou reunir SSH\nCtrl+Tab    Próxima aba\nCtrl+B    Ocultar ou mostrar sessões\nCtrl+F    Buscar sessões\nF11    Tela cheia da sessão ativa ou voltar\nCtrl+Alt+Pause    Alternar tela cheia nativa RDP\n\nSSH e RDP abrem em abas. O painel SFTP usa a conexão SSH. Perfis independentes de SFTP e túneis usam OpenSSH. Os perfis da v5 continuam separados.","Sobre o Yumoba");
+ YumobaMessage.Show(this,"Yumoba v6.13.9"+Environment.NewLine+Environment.NewLine+"Ctrl+Shift+J    SSH via servidor atual na mesma aba\nCtrl+Shift+C / V    Copiar e colar em SSH\nRDP    Ative Copiar na barra e use Ctrl+C / V\nCtrl+N    Nova sessão\nCtrl+E    Editar sessão\nCtrl+W    Fechar aba fora do terminal\nCtrl+Shift+D    Dividir ou reunir SSH\nCtrl+Tab    Próxima aba\nCtrl+B    Ocultar ou mostrar sessões\nCtrl+F    Buscar sessões\nF11    Tela cheia da sessão ativa ou voltar\nCtrl+Alt+Pause    Alternar tela cheia nativa RDP\n\nSSH e RDP abrem em abas. O painel SFTP usa a conexão SSH. Perfis independentes de SFTP e túneis usam OpenSSH. Os perfis da v5 continuam separados.","Sobre o Yumoba");
  }
  ToolStripMenuItem Comando(ToolStripItemCollection itens,string nome,Action acao,Keys atalho=Keys.None){
  var item=new ToolStripMenuItem(nome){ForeColor=UI.Texto,BackColor=UI.Area,ShortcutKeys=atalho};
@@ -2887,7 +2908,7 @@ class Painel:Form{
  int x=j<0?0:99+j*168,w=j<0?98:167;
  using(var b=new SolidBrush(i==idx?UI.Fundo:UI.Barra))g.FillRectangle(b,x,1,w,33);
  if(i==idx)using(var b=new SolidBrush(UI.Azul))g.FillRectangle(b,x,0,w,2);
- var ic=imagens.Images[p==null?"Início":p.Tipo];if(ic!=null)g.DrawImage(ic,x+8,9,17,17);
+ int iconIndex=imagens.Images.IndexOfKey(p==null?"Início":p.Tipo);if(iconIndex>=0)imagens.Draw(g,x+8,9,17,17,iconIndex);
  TextRenderer.DrawText(g,p==null?"Início":p.Nome,Font,new Rectangle(x+30,2,w-52,30),i==idx?UI.Texto:UI.Fraco,TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix);
  if(j>=0)TextRenderer.DrawText(g,"×",Font,new Rectangle(x+w-23,0,22,33),UI.Fraco,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);
  }
@@ -3035,7 +3056,7 @@ class Painel:Form{
  }
  void Construir(){
  Icon=Icon.ExtractAssociatedIcon(typeof(Painel).Assembly.Location);
- Text="Yumoba v6.13.8";Font=UI.Fonte(13);AutoScaleMode=AutoScaleMode.None;ForeColor=UI.Texto;BackColor=UI.Fundo;StartPosition=FormStartPosition.CenterScreen;FormBorderStyle=FormBorderStyle.None;
+ Text="Yumoba v6.13.9";Font=UI.Fonte(13);AutoScaleMode=AutoScaleMode.None;ForeColor=UI.Texto;BackColor=UI.Fundo;StartPosition=FormStartPosition.CenterScreen;FormBorderStyle=FormBorderStyle.None;
   MinimumSize=new Size(800,500);var work=Screen.FromPoint(Cursor.Position).WorkingArea;ClientSize=new Size(Math.Max(800,Math.Min(1230,work.Width-60)),Math.Max(500,Math.Min(765,work.Height-90)));
  imagens.ImageSize=new Size(15,15);imagens.ColorDepth=ColorDepth.Depth32Bit;
  foreach(var k in UI.tipos.Concat(new[]{"Pasta","Início","Nova"})){imagens.Images.Add(k,UI.Icone(k,15));imagens.Images.Add(k+"Aberta",UI.IconeAberta(k,15));}
@@ -3414,7 +3435,7 @@ class Editor:YumobaWindow {
  var p=atual??new Perfil{Tipo=padrao};
  perfilOriginal=p.Tipo;
  preservada=!copia&&!String.IsNullOrEmpty(p.Segredo);
- Text=(atual==null?"Nova sessão":copia?"Duplicar sessão":"Editar sessão")+"   •   Yumoba v6.13.8";
+ Text=(atual==null?"Nova sessão":copia?"Duplicar sessão":"Editar sessão")+"   •   Yumoba v6.13.9";
  BackColor=UI.Fundo;ForeColor=UI.Texto;Font=UI.Fonte();AutoScaleMode=AutoScaleMode.None;
  StartPosition=FormStartPosition.CenterParent;ShowInTaskbar=false;MinimizeBox=false;MinimumSize=new Size(580,390);
  var wa=Screen.FromPoint(Cursor.Position).WorkingArea;

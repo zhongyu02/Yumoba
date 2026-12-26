@@ -12,7 +12,7 @@ from pathlib import Path
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
-VERSION = "6.13.8"
+VERSION = "6.13.9"
 MAGIC = b"YMP1"
 TYPES = ("SSH", "SFTP", "RDP", "Local", "Remoto", "SOCKS5")
 
