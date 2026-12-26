@@ -12,7 +12,7 @@ from pathlib import Path
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
-VERSION = "6.13.9"
+VERSION = "7.0.0"
 MAGIC = b"YMP1"
 TYPES = ("SSH", "SFTP", "RDP", "Local", "Remoto", "SOCKS5")
 
@@ -22,27 +22,10 @@ def location():
         base = Path.home() / "Library/Application Support"
     else:
         base = Path.home() / ".local/share"
-    return base / "Yumoba" / ("v" + VERSION[0]) / "profiles.ymp"
+    return base / "Yumoba" / "v6" / "profiles.ymp"
 
 
-def event(code, folder=None):
-    """Only fixed codes and UTC timestamps are written."""
-    from datetime import datetime, timezone
-    if code not in {"profiles_saved", "monitor_unavailable", "rdp_error", "unlock_failed"}:
-        return
-    try:
-        folder = folder or location().parent
-        folder.mkdir(parents=True, mode=0o700, exist_ok=True)
-        log = folder / "events.log"
-        if log.is_symlink():
-            return
-        if log.exists() and log.stat().st_size >= 131072:
-            os.replace(log, folder / "events.log.1")
-        flags = os.O_APPEND | os.O_CREAT | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0)
-        with os.fdopen(os.open(log, flags, 0o600), "a", encoding="utf8") as f:
-            f.write(f"{datetime.now(timezone.utc).isoformat()} {code}\n")
-    except OSError:
-        return
+from diagnostics import event
 
 
 def monitor_allowed(profile):

@@ -1,5 +1,5 @@
-[CmdletBinding()]
-param([string]$Python = 'python', [string]$Certificado)
+﻿[CmdletBinding()]
+param([string]$Python = 'python', [string]$Certificado, [switch]$SemEntra)
 $ErrorActionPreference='Stop'
 
 function Remove-PreviousYumobaPackages {
@@ -21,9 +21,16 @@ try {
     git diff --quiet --
     if ($LASTEXITCODE) { throw 'Revise as mudanças fora do índice.' }
     $versao=(Get-Content VERSION -Raw).Trim()
-    if ($versao -notmatch '^6\.\d+\.\d+$') { throw 'Versão inválida.' }
-    & .\build-v6.ps1
-    if ($LASTEXITCODE) { throw 'Falha ao criar o executável Windows v6.' }
+    if ($versao -notmatch '^7\.\d+\.\d+$') { throw 'Versão inválida.' }
+    $conteudo=@('Yumoba-v6.exe','Assets')
+    if($SemEntra){ & .\build-v6.ps1 } else {
+        & .\build-entra.ps1
+        $conteudo += 'Yumoba-v6.exe.config'
+        $bibliotecas = @(Get-Content runtime-files.txt)
+        if ($bibliotecas.Count -ne 17 -or ($bibliotecas | Where-Object {$_ -notmatch '^[a-zA-Z0-9.-]+\.dll$'})) {throw 'Lista de bibliotecas inválida.'}
+        $conteudo += $bibliotecas
+    }
+    if ($LASTEXITCODE) { throw 'Falha ao criar o executável Windows v7.' }
     $saida=Join-Path $PSScriptRoot 'Yumoba-v6.exe'
     if ($Certificado) {
         $cert = Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Where-Object { $_.Thumbprint -eq $Certificado -and $_.HasPrivateKey -and $_.NotBefore -le (Get-Date) -and $_.NotAfter -gt (Get-Date) } | Select-Object -First 1
@@ -57,13 +64,13 @@ try {
     $dir=Join-Path $PSScriptRoot "Instaladores"
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
     $win="Yumoba-$versao-Windows-x64.zip"
-    Compress-Archive -LiteralPath 'Yumoba-v6.exe','Assets' -DestinationPath (Join-Path $dir $win) -Force
+    Compress-Archive -LiteralPath $conteudo -DestinationPath (Join-Path $dir $win) -Force
     $files=@($win,"Yumoba-$versao-macOS.zip","yumoba_$($versao)_all.deb")
     foreach ($name in $files[1..2]) { Copy-Item -LiteralPath "portable\dist\$name" -Destination $dir -Force }
     $arquivo=[IO.Compression.ZipFile]::OpenRead((Join-Path $dir $win))
     try {
         $exe=$arquivo.Entries | Where-Object FullName -eq 'Yumoba-v6.exe'
-        if (!$exe -or $arquivo.Entries.Count -ne ((Get-ChildItem Assets -File).Count + 1)) {throw 'Conteúdo inesperado no pacote Windows.'}
+        if (!$exe -or $arquivo.Entries.Count -ne ((Get-ChildItem Assets -File).Count + $conteudo.Count - 1)) {throw 'Conteúdo inesperado no pacote Windows.'}
         $stream=$exe.Open()
         try {if ((Get-FileHash -InputStream $stream).Hash -ne (Get-FileHash -LiteralPath .\Yumoba-v6.exe).Hash) {throw 'Binário divergente.'}}
         finally {$stream.Dispose()}

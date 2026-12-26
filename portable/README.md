@@ -13,6 +13,5 @@ Use apenas o pacote do seu sistema. O manual completo está em README.md do repo
 
 Abra uma conexão SSH para navegar na pasta remota. Use Subir, Atualizar ou o campo de endereço para navegar. Enviar e Baixar transferem um arquivo comum de cada vez para um nome livre. O envio por arrastar depende de TkDND. Renomear e Nova pasta atuam diretamente no servidor. O navegador e a coleta de métricas podem ser configurados separadamente no perfil. O painel espera a autenticação SSH terminar antes de carregar e mantém o destino isolado por aba. Se o servidor negar SFTP, use o terminal e consulte o administrador.
 
-Os ícones de protocolo e de arquivo são desenhos originais do Yumoba, renderizados localmente. A árvore marca sessões abertas com um ponto verde; o navegador diferencia pastas, texto, código, scripts, imagens, arquivos compactados e pacotes. O estilo usa sinais visuais familiares em clientes SSH, sem incorporar os arquivos proprietários do MobaXterm nem depender de favicons de sites.
 
-Os ícones do navegador são desenhos originais do Yumoba, renderizados localmente. Não incorporamos favicons, fontes de ícones ou imagens de terceiros; não há licença externa de ícones a atribuir.
+A versão 7.0 preserva os perfis em v6. A Central de logs grava na subpasta logs da base local. Para usar a navegação inicial em inglês execute YUMOBA_LANG=en yumoba. Consulte os arquivos de atribuição e licenças em Assets.

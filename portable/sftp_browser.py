@@ -464,12 +464,17 @@ class Browser(tk.Frame):
                     c.rename(path,other)
                 elif op in ("put","get"):
                     c.transfer(op=="put",path,other,self.progress,self.check)
+                if op in ("put","get","list"):
+                    from diagnostics import event as record
+                    record({"put":"upload","get":"download","list":"listing"}[op],host=self.host)
                 if op=="get":
                     self.messages.put(("ok",(current,None,"Download concluído.")))
                     return
                 folder,rows=c.listing(path if op=="list" else current,self.check)
                 self.messages.put(("ok",(folder,rows,"" if op=="list" else "Operação concluída.")))
             except Exception as exc:
+                from diagnostics import event as record
+                record("sftp_error",host=self.host)
                 if self.proc:
                     if self.proc.poll() is None:
                         self.proc.terminate()

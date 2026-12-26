@@ -1,5 +1,9 @@
 ﻿using System;
 using System.IO;
+#if ENTRA
+using Microsoft.Identity.Client;
+using Microsoft.Identity.Client.Broker;
+#endif
 using System.Linq;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -13,12 +17,12 @@ using System.Text;
 using System.Security.Cryptography;
 using System.Runtime.InteropServices;
 
-[assembly: System.Reflection.AssemblyTitle("Yumoba v6.13.9")]
+[assembly: System.Reflection.AssemblyTitle("Yumoba v7.0.0")]
 [assembly: System.Reflection.AssemblyProduct("Yumoba")]
 [assembly: System.Reflection.AssemblyDescription("Cliente de sessões para Windows")]
-[assembly: System.Reflection.AssemblyVersion("6.13.9.0")]
-[assembly: System.Reflection.AssemblyFileVersion("6.13.9.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("6.13.9")]
+[assembly: System.Reflection.AssemblyVersion("7.0.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("7.0.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("7.0.0")]
 
 class DesktopRdp:AxHost {
  public DesktopRdp():base("A0C63C30-F08D-4AB4-907C-34905D770C7D"){}
@@ -34,6 +38,19 @@ class DesktopRdp:AxHost {
  public static DesktopRdp NaAba(TabPage tab){
   var host=tab.Controls.OfType<RdpHost>().FirstOrDefault();
   return host==null?null:host.Cliente;
+ }
+ internal void Monitorar(string host){
+  int ultimo=-1;var relogio=new Timer{Interval=1000};
+  relogio.Tick+=delegate{
+   try{
+    int estado=(int)Cliente().Connected;
+    if(estado==ultimo)return;
+    RegistroLocal.Gravar("RDP",estado==0&&ultimo!=1?"Aviso":"Info",estado==1?"Conectado":estado==0?"Desconectado":"Conectando",host);
+    ultimo=estado;
+   }catch(Exception e){relogio.Stop();RegistroLocal.Gravar("RDP","Erro","Falha de estado "+e.GetType().Name,host);}
+  };
+  Disposed+=delegate{relogio.Dispose();if(ultimo!=0)RegistroLocal.Gravar("RDP","Info","Aba encerrada",host);};
+  relogio.Start();
  }
  public dynamic Cliente(){return GetOcx();}
  public bool ClipboardSolicitado(){return (bool)Cliente().AdvancedSettings7.RedirectClipboard;}
@@ -95,7 +112,7 @@ class Shell:RichTextBox {
  ListView listing;
  ProgressBar meter;
  string folder,serverTitle;
- bool fileBusy;
+ volatile bool fileBusy;
  volatile bool cancelled;
  IntPtr fs,handle;
  IEnumerator<int> steps;
@@ -419,6 +436,7 @@ class Shell:RichTextBox {
   while((rc=libssh2_sftp_close_handle(handle))==-37)yield return 0;
   handle=Z;SftpCheck(rc);FileUI(()=>RenderFiles(canonical,result,msg));
  }
+ string operacaoLog;
  void PumpFiles(IntPtr session){
   if(files==null)return;
   try{
@@ -429,10 +447,12 @@ class Shell:RichTextBox {
    }
    if(steps==null){
     FileJob job;if(!jobs.TryDequeue(out job))return;
+    operacaoLog=job.Kind=="get"?"Download":job.Kind=="put"?"Upload":job.Kind=="mkdir"?"Criar pasta":job.Kind=="rename"?"Renomear":"Listagem";
+    RegistroLocal.Gravar("SFTP",operacaoLog=="Listagem"?"Debug":"Info",operacaoLog+" iniciado",origemSalto);
     steps=RunFiles(session,job).GetEnumerator();stepTime=Environment.TickCount;
    }
    for(int i=0;i<4;i++){
-    if(!steps.MoveNext()){steps.Dispose();steps=null;return;}
+    if(!steps.MoveNext()){RegistroLocal.Gravar("SFTP",operacaoLog=="Listagem"?"Debug":"Info",operacaoLog+" concluído",origemSalto);operacaoLog=null;steps.Dispose();steps=null;return;}
     if(steps.Current==0){
      if(unchecked(Environment.TickCount-stepTime)>30000){stepTime=Environment.TickCount;FileUI(()=>fileStatus.Text="Aguardando o servidor SFTP…");}
      return;
@@ -441,11 +461,13 @@ class Shell:RichTextBox {
    }
   }catch(Exception ex){
    if(steps!=null)try{steps.Dispose();}catch(IOException){}steps=null;
+   RegistroLocal.Gravar("SFTP",ex is OperationCanceledException?"Aviso":"Erro",operacaoLog+" "+ex.GetType().Name,origemSalto);operacaoLog=null;
    problem=ex is OperationCanceledException?"Operação cancelada.":ex is IOException?ex.Message:"SFTP indisponível. Confira o servidor.";
    closingFiles=true;
   }
  }
  void EndFiles(){
+  if(operacaoLog!=null)RegistroLocal.Gravar("SFTP","Aviso",operacaoLog+" interrompido",origemSalto);
   try{if(steps!=null)steps.Dispose();}catch(Exception){}
   if(fs!=Z)try{libssh2_sftp_shutdown(fs);}catch(Exception){}
   FileUI(()=>FileDone("Sessão encerrada."));
@@ -699,6 +721,62 @@ class Shell:RichTextBox {
 
 
  internal Action<string> FimSSH;
+ internal volatile bool EmSalto;
+ internal bool Inativa, SessaoAberta;
+ long saidaManualAte;
+ internal bool InatividadeRemota(){
+  string final=Text;
+  return Regex.IsMatch(final.Substring(Math.Max(0,final.Length-768)),@"timed\s+out\s+waiting\s+for\s+input|auto[- ]?logout|idle timeout|inactivity timeout|tempo limite de inatividade",RegexOptions.IgnoreCase);
+ }
+ internal bool OferecerRetomada(){
+  return Inativa||InatividadeRemota()||(SessaoAberta&&Stopwatch.GetTimestamp()>saidaManualAte);
+ }
+ internal static bool AtingiuLimite(long ms,bool atividade){return !atividade&&ms>=30L*60*1000;}
+ internal Action FecharEncerrada,ReiniciarEncerrada,SalvarEncerrada;
+ internal string SaidaEncerrada;
+ internal bool TeclaEncerrada(Keys tecla){
+  if(SaidaEncerrada==null)return false;
+  if(tecla==(Keys.Shift|Keys.R)||tecla==(Keys.Shift|Keys.Q))tecla&=Keys.KeyCode;
+  Action acao=(tecla==Keys.Q||tecla==Keys.Enter)?FecharEncerrada:tecla==Keys.R?ReiniciarEncerrada:tecla==Keys.S?SalvarEncerrada:null;
+  if(acao==null)return false;
+  UI.Tentar(acao);return true;
+ }
+ internal void SalvarSaida(string caminho){
+  File.WriteAllText(caminho,SaidaEncerrada,new UTF8Encoding(false));
+ }
+ void EscolherSaida(){
+  using(var dlg=new SaveFileDialog{Title="Salvar saída do terminal • confira se há dados sensíveis",Filter="Texto UTF-8 (*.txt)|*.txt",DefaultExt="txt",AddExtension=true,OverwritePrompt=true,FileName="terminal-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+".txt"}){
+   if(dlg.ShowDialog(this)==DialogResult.OK)SalvarSaida(dlg.FileName);
+  }
+  if(!IsDisposed)Focus();
+ }
+ internal void MostrarFim(Action fechar,Action reiniciar,bool salto){
+  if(IsDisposed||Parent==null||SaidaEncerrada!=null)return;
+  SaidaEncerrada=Text;
+  FecharEncerrada=fechar;ReiniciarEncerrada=reiniciar;SalvarEncerrada=EscolherSaida;
+  if(files!=null)files.Enabled=false;
+  var faixa=new Panel{Name="FimTerminal",Dock=DockStyle.Bottom,Height=81,BackColor=UI.Area};
+  var mensagem=UI.TextoEm(faixa,Inativa?"Sessão encerrada após 30 minutos de inatividade":InatividadeRemota()?"O servidor encerrou a sessão por inatividade":"Sessão SSH encerrada",12,4,490,26,true);
+  mensagem.TextAlign=ContentAlignment.MiddleLeft;mensagem.ForeColor=UI.Ouro;
+  var voltar=UI.Btn(faixa,salto?"Q · Voltar":"Q · Fechar aba",12,36,153,33,fechar);
+  var abrir=UI.Btn(faixa,"R · Reconectar",173,36,145,33,reiniciar,true);
+  var salvar=UI.Btn(faixa,"S · Salvar saída",326,36,145,33,EscolherSaida);
+  foreach(var botao in new[]{voltar,abrir,salvar})botao.TabStop=false;
+  faixa.Resize+=delegate{
+   int w=Math.Max(1,(faixa.Width-40)/3);
+   mensagem.Width=Math.Max(1,faixa.Width-24);
+   mensagem.Height=faixa.Width<400?44:26;
+   int topo=mensagem.Bottom+6;
+   bool estreita=faixa.Width<420;
+   int i=0;
+   foreach(var b in new[]{voltar,abrir,salvar}){
+    b.SetBounds(estreita?12:12+i*(w+8),estreita?topo+i*35:topo,estreita?Math.Max(1,faixa.Width-24):w,31);i++;
+   }
+   faixa.Height=salvar.Bottom+10;
+  };
+  Parent.Controls.Add(faixa);faixa.SendToBack();
+  if(Visible&&FindForm()==Form.ActiveForm&&Parent.ContainsFocus)Focus();
+ }
  internal Action<Perfil> Salto;
  // O terminal mantém somente um possível comando SSH iniciado nesta linha.
  // Qualquer outra entrada é descartada pelo reconhecedor até o próximo Enter.
@@ -797,6 +875,7 @@ class Shell:RichTextBox {
   ExecutarLinhaSSH();
  }
  void ExecutarLinhaSSH(){
+  saidaManualAte=Regex.IsMatch(LinhaSSH(),@"(?:^|[#$>%❯➜])\s*(?:exit|logout)(?:\s+\d+)?\s*$")?Stopwatch.GetTimestamp()+5L*Stopwatch.Frequency:0;
   string local=(comandoLocal??"").Trim();
   // Uma seleção explícita no histórico pode vir de outra sessão do Bash.
   // Aceitar só a linha interativa atual, jamais executar texto recebido espontaneamente.
@@ -882,17 +961,17 @@ class Shell:RichTextBox {
  return false;
  }
  protected override bool ProcessCmdKey(ref Message msg, Keys keyData){
- if(Atalho(keyData))return true;
+ if(TeclaEncerrada(keyData)||Atalho(keyData))return true;
  if(conectado&&(keyData&Keys.Modifiers)==Keys.Control){
  var code=keyData&Keys.KeyCode;
  if(code==Keys.M){EnterSSH();return true;}
- if(code>=Keys.A&&code<=Keys.Z&&code!=Keys.V){if(code==Keys.C||code==Keys.U)ReiniciarLinha();else {comandoLocal=null;if(code==Keys.R||code==Keys.P||code==Keys.N){navegou=true;pedidoHistorico=Environment.TickCount;}}fila.Enqueue(new byte[]{(byte)(1+(int)code-(int)Keys.A)});return true;}
+ if(code>=Keys.A&&code<=Keys.Z&&code!=Keys.V){if(code==Keys.D)saidaManualAte=Stopwatch.GetTimestamp()+5L*Stopwatch.Frequency;if(code==Keys.C||code==Keys.U)ReiniciarLinha();else {comandoLocal=null;if(code==Keys.R||code==Keys.P||code==Keys.N){navegou=true;pedidoHistorico=Environment.TickCount;}}fila.Enqueue(new byte[]{(byte)(1+(int)code-(int)Keys.A)});return true;}
  }
  return base.ProcessCmdKey(ref msg,keyData);
  }
 
  public Shell(){
- Dock=DockStyle.Fill;ReadOnly=true;DetectUrls=false;WordWrap=false;ScrollBars=RichTextBoxScrollBars.ForcedVertical;BorderStyle=BorderStyle.None;BackColor=Color.FromArgb(16,27,41);ForeColor=Color.WhiteSmoke;Font=UI.FonteMono(12);
+ Dock=DockStyle.Fill;ReadOnly=true;DetectUrls=false;WordWrap=false;ScrollBars=RichTextBoxScrollBars.ForcedVertical;BorderStyle=BorderStyle.None;BackColor=Aparencia.Terminal;ForeColor=Color.WhiteSmoke;Font=UI.FonteMono(Aparencia.tamanho);
  Resize+=delegate{Medir();};VisibleChanged+=delegate{Medir();};FontChanged+=delegate{Medir();};
  HideSelection=false;ShortcutsEnabled=false;
  var menuTexto=new ContextMenuStrip();
@@ -907,6 +986,7 @@ class Shell:RichTextBox {
  }
  protected override bool IsInputKey(Keys k){return true;}
  protected override void OnKeyDown(KeyEventArgs e){
+ if(TeclaEncerrada(e.KeyData)){e.SuppressKeyPress=true;return;}
  if(esperandoEco){e.SuppressKeyPress=true;return;}
  if(conectado&&e.KeyCode==Keys.Enter){ResumeInput();EnterSSH();e.SuppressKeyPress=true;return;}
  if(e.Control&&(e.KeyCode==Keys.C||e.KeyCode==Keys.U))ReiniciarLinha();
@@ -929,6 +1009,7 @@ class Shell:RichTextBox {
   public int x,y,sx,sy,top,bottom;
  }
  ScreenBuffer screen=new ScreenBuffer(),normal;
+ Cell[] historyTail;
  Queue<Cell[]> history=new Queue<Cell[]>();
  int cols,lines,style,state;
  bool follow=true,showCursor=true,applicationKeys,wrap=true,origin;
@@ -950,7 +1031,7 @@ class Shell:RichTextBox {
   }
  }
  void Remember(Cell[] r){
-  history.Enqueue(r);
+  history.Enqueue(r);historyTail=r;
   while(history.Count>Math.Min(1500,180000/cols))history.Dequeue();
  }
  void Shift(int start,bool up){
@@ -1028,7 +1109,7 @@ class Shell:RichTextBox {
     if(k<last&&last<=lines){b.top=k-1;b.bottom=last-1;b.x=0;b.y=origin?b.top:0;}return;
    case 'K':Erase(y,n==0?x:0,n==1?x+1:cols);break;
    case 'J':
-    if(n==3){history.Clear();return;}
+    if(n==3){history.Clear();historyTail=null;return;}
     if(n<=2)for(int i=0;i<lines;i++){
      if(n==0&&i<y||n==1&&i>y)continue;
      Erase(i,n==0&&i==y?x:0,n==1&&i==y?x+1:cols);
@@ -1088,12 +1169,18 @@ if(ch==27){state=1;sequence="";return;}
   for(int i=0;i<258;i++){
    int j=i-16;
    int rgb=i<16?baseColors[i]:i<232?(levels[j/36]<<16)+(levels[j/6%6]<<8)+levels[j%6]:
-    i<256?(8+(i-232)*10)*65793:i==256?0xe2edf6:0x101b29;
+    i<256?(8+(i-232)*10)*65793:i==256?0xe2edf6:(Aparencia.Terminal.ToArgb()&0xffffff);
    p.AppendFormat(@"\red{0}\green{1}\blue{2};",rgb>>16,(rgb>>8)&255,rgb&255);
   }
   return p.Append("}").ToString();
  }
- static readonly string palette=Palette();
+  string palette=Palette();
+ internal void AplicarAparencia(){
+  previousOffset=-1;previousTail=null;palette=Palette();
+  BackColor=Aparencia.Terminal;
+  if(Font.Size!=Aparencia.tamanho)Font=UI.FonteMono(Aparencia.tamanho);
+  if(Visible&&cols>0){Medir();PaintGrid();}
+ }
  static readonly Regex highlights=new Regex(@"(?<user>[\w.-]+@[\w.-]+)|(?<ip>\b(?:\d{1,3}\.){3}\d{1,3}\b)|(?<error>\b(?:error|failed|fatal|failure|denied)\b)|(?<warn>\b(?:warn|warning)\b)|(?<ok>\b(?:success|active|ok|running)\b)|(?<path>(?:~|/)[\w./~-]*)",RegexOptions.IgnoreCase|RegexOptions.Compiled);
  int LengthOf(Cell[] r){
   int n=r.Length;
@@ -1103,7 +1190,7 @@ if(ch==27){state=1;sequence="";return;}
  void RenderRow(StringBuilder output,Cell[] r,int len){
   char[] chars=new char[len];int[] styles=new int[len];
   for(int i=0;i<len;i++){chars[i]=r[i].ch==0?' ':r[i].ch;styles[i]=r[i].style;}
-  if(normal==null)foreach(Match m in highlights.Matches(new string(chars))){
+  if(normal==null&&Aparencia.destacar&&len>0)foreach(Match m in highlights.Matches(new string(chars))){
    int color=m.Groups["user"].Success?7:m.Groups["ip"].Success?6:m.Groups["error"].Success?2:m.Groups["warn"].Success?4:m.Groups["ok"].Success?3:5;
    for(int i=m.Index;i<m.Index+m.Length;i++)if(styles[i]==0)styles[i]=color;
   }
@@ -1157,7 +1244,7 @@ if(ch==27){state=1;sequence="";return;}
    int first=FirstLine(),start=SelectionStart,count=SelectionLength,offset=0,caret=0;
    var o=new StringBuilder(@"{\rtf1\ansi\deff0{\fonttbl{\f0\fmodern JetBrains Mono;}}");
    o.Append(palette).Append(@"\f0\fs").Append((int)Math.Round(Font.SizeInPoints*2)).Append(@"\cf257\highlight258 ");
-   Cell[] tail=normal==null&&history.Count>0?history.Last():null;
+   Cell[] tail=normal==null&&history.Count>0?historyTail:null;
    bool reuse=tail!=null&&tail==previousTail&&previousOffset>0&&previousOffset<=TextLength;
    if(reuse)offset=previousOffset;
    else if(normal==null)foreach(var r in history){
@@ -1409,7 +1496,7 @@ done".Replace("\r","");
   }
   if(!duration.IsRunning){duration.Start();received=Environment.TickCount;strip.Text="Aguardando dados do servidor…";}
   if(unchecked(Environment.TickCount-received)>12000){
-   if(strip.Text!="Métricas remotas indisponíveis")RegistroLocal.Anotar(RegistroLocal.Evento.MonitorIndisponivel);
+   if(strip.Text!="Métricas remotas indisponíveis")RegistroLocal.Anotar(RegistroLocal.Evento.MonitorIndisponivel,origemSalto);
    strip.server=origemSalto;strip.values=null;strip.Text="Métricas remotas indisponíveis";strip.Invalidate();return;
   }
   if(strip.values!=null){strip.values[9]=duration.Elapsed.ToString(@"hh\:mm\:ss");strip.Invalidate();}
@@ -1495,14 +1582,15 @@ done".Replace("\r","");
  }
  static void Ok(int code,string msg){if(code!=0)throw new Exception(msg+" ("+code+")");}
  public void Abrir(Perfil p,string dir,bool debug){
- loginSalto=p.Usuario;origemSalto=p.Host;CtrlH=p.CtrlH; Preparar();Medir();Focus();Escrever("Conectando a "+p.Host+"…\n");
+ RegistroLocal.Gravar("SSH","Info","Conectando",p.Host);
+ loginSalto=p.Usuario;origemSalto=p.Host;CtrlH=p.CtrlH; try{Preparar();}catch{RegistroLocal.Gravar("SSH","Erro","Falha ao iniciar biblioteca SSH",p.Host);throw;}Medir();Focus();Escrever("Conectando a "+p.Host+"…\n");
  System.Threading.Tasks.Task.Run(()=>Rodar(p,dir,debug));
  }
  void Rodar(Perfil p,string dir,bool debug,System.Net.Sockets.TcpClient origem=null,string alvo=null,int porta=0,Perfil destino=null){
  TelaX x11=null;string erroSSH=null;IntPtr s=Z,c=Z;
  using(var tcp=new System.Net.Sockets.TcpClient()){
  try{
- var ar=tcp.BeginConnect(p.Ponte>0?"127.0.0.1":p.Host,p.Ponte>0?p.Ponte:int.Parse(p.Porta),null,null);if(!ar.AsyncWaitHandle.WaitOne(12000))throw new Exception("Tempo de conexão esgotado.");tcp.EndConnect(ar);
+ var ar=tcp.BeginConnect(p.Ponte>0?"127.0.0.1":p.Host,p.Ponte>0?p.Ponte:int.Parse(p.Porta),null,null);if(!ar.AsyncWaitHandle.WaitOne(12000))throw new TimeoutException("Tempo de conexão esgotado.");tcp.EndConnect(ar);
  s=libssh2_session_init_ex(Z,Z,Z,Z);if(s==Z)throw new Exception("Sessão indisponível.");
  libssh2_session_set_timeout(s,15000);Ok(libssh2_session_handshake(s,tcp.Client.Handle),"Falha na negociação SSH");
  var ptr=libssh2_hostkey_hash(s,3);if(ptr==Z)throw new Exception("Chave do servidor ausente.");
@@ -1527,10 +1615,12 @@ done".Replace("\r","");
  int aplicado=geometria,pendente=0;Ok(libssh2_channel_request_pty_ex(c,"xterm-256color",14,Z,0,aplicado>>16,aplicado&65535,0,0),"Terminal indisponível");
  if(p.X11){x11=new TelaX();x11.Iniciar(s,c);Log("\nX11 • encaminhamento autenticado solicitado.\n");}
  Ok(libssh2_channel_process_startup(c,"shell",5,Z,0),"Shell indisponível");
- libssh2_session_set_blocking(s,0);conectado=true;
+ libssh2_session_set_blocking(s,0);conectado=true;SessaoAberta=true;RegistroLocal.Gravar("SSH","Info","Conectado",p.Host);
+ var ocioso=Stopwatch.StartNew();
  FileUI(()=>StartFile("list",".",null));
  var buf=new byte[8192];var chars=new char[8194];var dec=Encoding.UTF8.GetDecoder();byte[] pend=null;
  while(!fim&&libssh2_channel_eof(c)==0){
+ bool atividade=fileBusy||EmSalto;
  if(x11!=null)x11.Bombear();
  if(!p.DesativarMonitor&&stage>=0)try{PollMonitor(s);}catch(Exception){stage=-1;}
  if(p.DesativarMonitor||stage<0||stage>=2)PumpFiles(s);
@@ -1540,20 +1630,23 @@ done".Replace("\r","");
  if(rc!=-37){aplicado=pendente;pendente=0;if(rc!=0&&debug)Log("\\nO servidor não confirmou a nova dimensão ("+rc+").\\n");}
  }
  if(pendente==0&&(pend!=null||fila.TryDequeue(out pend))){
- long k=libssh2_channel_write_ex(c,0,pend,pend.Length);if(k>0)pend=k==pend.Length?null:pend.Skip((int)k).ToArray();else if(k<0&&k!=-37)throw new Exception("Falha de escrita.");
+ long k=libssh2_channel_write_ex(c,0,pend,pend.Length);if(k>0){atividade=true;pend=k==pend.Length?null:pend.Skip((int)k).ToArray();}else if(k<0&&k!=-37)throw new Exception("Falha de escrita.");
  }
  long n=libssh2_channel_read_ex(c,0,buf,buf.Length);
  if(n>0)Log(new string(chars,0,dec.GetChars(buf,0,(int)n,chars,0)));else if(n<0&&n!=-37)throw new Exception("Conexão interrompida.");
- else System.Threading.Thread.Sleep(steps!=null?3:15);
+ atividade=atividade||n>0||fileBusy||EmSalto||!fila.IsEmpty;
+ if(AtingiuLimite(ocioso.ElapsedMilliseconds,atividade)){Inativa=true;break;}
+ if(atividade)ocioso.Restart();
+ if(n<=0)System.Threading.Thread.Sleep(steps!=null?3:15);
  }
- }catch(Exception ex){if(!fim){if(origem==null){erroSSH=ex.Message;Log("\n"+ex.Message+"\n");}else try{BeginInvoke((Action)delegate{if(!fim)YumobaMessage.Show("Túnel SSH • "+ex.Message);});}catch(InvalidOperationException){}}}
- finally{conectado=false;if(commandPtr!=Z)Marshal.FreeHGlobal(commandPtr);tcp.Close();EndFiles();if(monitorChannel!=Z)libssh2_channel_free(monitorChannel);if(s!=Z){if(c!=Z)libssh2_channel_free(c);libssh2_session_free(s);}if(x11!=null)x11.Dispose();if(!fim){Log("\nSessão encerrada.\n");if(origem==null&&IsHandleCreated)try{BeginInvoke((Action)delegate{if(!fim&&FimSSH!=null)FimSSH(erroSSH);});}catch(InvalidOperationException){}}}
+ }catch(Exception ex){if(!fim){if(origem==null){RegistroLocal.Gravar("SSH","Erro","Falha "+ex.GetType().Name,p.Host);erroSSH=ex.Message;Log("\n"+ex.Message+"\n");}else try{BeginInvoke((Action)delegate{if(!fim)YumobaMessage.Show("Túnel SSH • "+ex.Message);});}catch(InvalidOperationException){}}}
+ finally{if(origem==null)RegistroLocal.Gravar("SSH","Info","Desconectado",p.Host);conectado=false;if(commandPtr!=Z)Marshal.FreeHGlobal(commandPtr);tcp.Close();EndFiles();if(monitorChannel!=Z)libssh2_channel_free(monitorChannel);if(s!=Z){if(c!=Z)libssh2_channel_free(c);libssh2_session_free(s);}if(x11!=null)x11.Dispose();if(!fim){if(origem==null&&IsHandleCreated)try{BeginInvoke((Action)delegate{if(!fim&&FimSSH!=null)FimSSH(erroSSH);});}catch(InvalidOperationException){}}}
  }}
  internal bool AutenticarSSH(Perfil p,string path,string hash,bool debug,Func<string,int> autenticar){
  var addr=p.Host+":"+p.Porta;
  bool nova=!File.Exists(path);
  if(!nova&&File.ReadAllText(path)!=hash){
-  RegistroLocal.Anotar(RegistroLocal.Evento.ChaveDivergente);
+  RegistroLocal.Anotar(RegistroLocal.Evento.ChaveDivergente,p.Host);
   throw new Exception("Chave do servidor alterada. Conexão bloqueada. Confirme com o administrador.");
  }
  if(fim)return false;
@@ -1577,6 +1670,8 @@ done".Replace("\r","");
  if(debug)Log("Servidor verificado. "+hash+"\n");
  for(;;){
   int rc=autenticar(segredo);
+  if(rc==0)RegistroLocal.Gravar("Segurança","Debug","Autenticação SSH aceita",p.Host);
+  if(rc!=0)RegistroLocal.Gravar("Segurança","Aviso","Falha de autenticação SSH "+rc,p.Host);
   if(rc==0)break;
   if(!automatica||porChave||rc!=-18)Ok(rc,porChave?"Falha na autenticação por chave":"Senha recusada ou método indisponível");
   automatica=false;
@@ -1769,18 +1864,199 @@ public class Perfil {
 
 internal static class RegistroLocal {
  internal enum Evento { ChaveDivergente, PerfisGravados, MonitorIndisponivel, AtualizacaoRejeitada, AtualizacaoAplicada }
+ internal const long Limite=30L*1024*1024;
+ internal static readonly string[] Categorias={"Sistema","SSH","RDP","SFTP","Desempenho","Segurança","Aplicação"};
+ internal static readonly string[] Niveis={"Info","Aviso","Erro","Debug"};
  static readonly object trava=new object();
- internal static void Anotar(Evento evento){
-  try{lock(trava){
-   string pasta=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Yumoba","v6");
-   Directory.CreateDirectory(pasta);
-   var log=Path.Combine(pasta,"eventos.log");
-   if(File.Exists(log)&&new FileInfo(log).Length>=131072){
-    if(File.Exists(log+".1"))File.Delete(log+".1");
-    File.Move(log,log+".1");
+ static readonly Encoding utf=new UTF8Encoding(false);
+ static readonly Regex arquivo=new Regex(@"^(Sistema|SSH|RDP|SFTP|Desempenho|Segurança|Aplicação)-(\d{8})-(\d{4,})\.log$");
+ static readonly Regex servidor=new Regex(@"\A[a-zA-Z0-9_.:\[\]-]{1,253}\z");
+ internal static string Pasta;
+ internal static volatile bool DebugAtivo;
+ internal static volatile string Falha="";
+ internal static int Revisao;
+ static System.Threading.Timer vigia;
+ static System.Windows.Forms.Timer pulso;
+ static long ultimo;
+ static DateTime limpeza;
+ static readonly Dictionary<string,int> partes=new Dictionary<string,int>();
+ internal static void Configurar(string raiz){
+  lock(trava){
+   Pasta=Path.Combine(raiz,"logs");partes.Clear();limpeza=DateTime.MinValue;
+   try{Directory.CreateDirectory(Pasta);Limpar();}catch(Exception e){Falha=e.GetType().Name;}
+  }
+ }
+ static bool Normal(string p){return (File.GetAttributes(p)&FileAttributes.ReparsePoint)==0;}
+ internal static void Limpar(){
+  lock(trava){
+   if(!Normal(Pasta))return;
+   foreach(var p in Directory.EnumerateFiles(Pasta,"*.log"))
+    if(arquivo.IsMatch(Path.GetFileName(p))&&Normal(p)&&File.GetLastWriteTimeUtc(p)<DateTime.UtcNow.AddDays(-30))File.Delete(p);
+   limpeza=DateTime.UtcNow.Date;
+  }
+ }
+ internal static void Anotar(Evento e,string host=null){
+  Gravar(e==Evento.ChaveDivergente?"Segurança":e==Evento.MonitorIndisponivel?"SSH":"Sistema",e==Evento.ChaveDivergente?"Erro":e==Evento.MonitorIndisponivel?"Aviso":"Info",e.ToString(),host);
+ }
+ internal static void Gravar(string tipo,string nivel,string codigo,string host=null){
+  if(Pasta==null||nivel=="Debug"&&!DebugAtivo)return;
+  try{
+   if(!Categorias.Contains(tipo)||!Niveis.Contains(nivel)||!Regex.IsMatch(codigo,@"\A[\p{L}0-9 ._%,()+-]{1,160}\z"))return;
+   string id=host!=null&&servidor.IsMatch(host)?host:"-";
+   lock(trava){
+    var agora=DateTime.UtcNow;Directory.CreateDirectory(Pasta);
+    if(!Normal(Pasta))throw new IOException();
+    if(limpeza!=agora.Date){try{Limpar();}catch(IOException){}catch(UnauthorizedAccessException){}}
+    string prefix=tipo+"-"+agora.ToString("yyyyMMdd",System.Globalization.CultureInfo.InvariantCulture)+"-";
+    byte[] linha=utf.GetBytes(agora.ToString("o")+"\t"+tipo+"\t"+nivel+"\t"+id+"\t"+codigo+"\r\n");
+    int parte;if(!partes.TryGetValue(prefix,out parte)){
+     parte=1;
+     foreach(string f in Directory.EnumerateFiles(Pasta,prefix+"*.log")){
+      var m=arquivo.Match(Path.GetFileName(f));int n;
+      if(m.Success&&int.TryParse(m.Groups[3].Value,out n)&&n<1000000)parte=Math.Max(parte,n);
+     }
+    }
+    for(;;parte++){
+     var p=Path.Combine(Pasta,prefix+parte.ToString("D4")+".log");
+     if(File.Exists(p)&&!Normal(p))throw new IOException();
+     using(var file=new FileStream(p,FileMode.Append,FileAccess.Write,FileShare.Read)){
+      if(file.Length+linha.Length>Limite)continue;
+      file.Write(linha,0,linha.Length);
+     }
+     partes[prefix]=parte;Falha="";System.Threading.Interlocked.Increment(ref Revisao);break;
+    }
    }
-   File.AppendAllText(log,DateTime.UtcNow.ToString("o")+" "+evento+Environment.NewLine);
-  }}catch(IOException){}catch(UnauthorizedAccessException){}catch(System.Security.SecurityException){}
+  }catch(Exception e){Falha=e.GetType().Name;}
+ }
+ internal static void Erro(Exception e){Gravar("Aplicação","Erro","Exceção "+e.GetType().Name);}
+ internal static void Iniciar(string raiz){
+  Configurar(raiz);Gravar("Sistema","Info","Iniciado "+typeof(Painel).Assembly.GetName().Version);
+  AppDomain.CurrentDomain.UnhandledException+=delegate(object sender,UnhandledExceptionEventArgs e){
+   Gravar("Aplicação","Erro","Falha não tratada");var ex=e.ExceptionObject as Exception;if(ex!=null)Erro(ex);
+  };
+ }
+ internal static void Medir(){
+  ultimo=Stopwatch.GetTimestamp();
+  pulso=new System.Windows.Forms.Timer{Interval=1000};
+  pulso.Tick+=delegate{System.Threading.Interlocked.Exchange(ref ultimo,Stopwatch.GetTimestamp());};pulso.Start();
+  var clock=Stopwatch.StartNew();double cpu=0,tempo=0;int ocupado=0;bool lento=false;
+  using(var p=Process.GetCurrentProcess())cpu=p.TotalProcessorTime.TotalMilliseconds;
+  vigia=new System.Threading.Timer(delegate{
+   if(System.Threading.Interlocked.Exchange(ref ocupado,1)!=0)return;
+   try{
+    double atraso=(Stopwatch.GetTimestamp()-System.Threading.Interlocked.Read(ref ultimo))/(double)Stopwatch.Frequency;
+    if(atraso>=5&&!lento)Gravar("Desempenho","Aviso","Interface sem resposta por 5 s ou mais");
+    if(atraso<5&&lento)Gravar("Desempenho","Info","Interface retomada");
+    lento=atraso>=5;
+    double ms=clock.Elapsed.TotalMilliseconds;
+    if(ms-tempo>=(DebugAtivo?4900:59000))using(var p=Process.GetCurrentProcess()){
+     double total=p.TotalProcessorTime.TotalMilliseconds;
+     double uso=Math.Max(0,100*(total-cpu)/(ms-tempo)/Environment.ProcessorCount);
+     Gravar("Desempenho",uso>=80?"Aviso":"Info",String.Format(System.Globalization.CultureInfo.InvariantCulture,"CPU {0:F1}%   RAM {1} MiB",uso,p.WorkingSet64/1048576));
+     cpu=total;tempo=ms;
+    }
+   }catch(Exception e){Erro(e);}finally{System.Threading.Interlocked.Exchange(ref ocupado,0);}
+  },null,5000,5000);
+ }
+ internal static void Parar(){if(vigia!=null)vigia.Dispose();if(pulso!=null)pulso.Dispose();Gravar("Sistema","Info","Encerrado");}
+ internal static List<string[]> Ler(DateTime dia,string categoria,string nivel,string busca,Func<bool> cancelar){
+  var filas=new List<string[]>();
+  if(!Directory.Exists(Pasta)||!Normal(Pasta))return filas;
+  foreach(string p in Directory.EnumerateFiles(Pasta,"*.log").OrderByDescending(File.GetLastWriteTimeUtc)){
+   var m=arquivo.Match(Path.GetFileName(p));if(!m.Success||!Normal(p)||categoria!=""&&categoria!=m.Groups[1].Value)continue;
+   DateTime utc;if(!DateTime.TryParseExact(m.Groups[2].Value,"yyyyMMdd",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out utc)||Math.Abs((utc-dia.Date).TotalDays)>1)continue;
+   using(var f=new FileStream(p,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete))
+   using(var r=new StreamReader(f,utf)){
+    if(f.Length>Limite)continue;
+    string line;int count=0;
+    while((line=r.ReadLine())!=null){
+     if(++count%256==0&&cancelar())return new List<string[]>();
+     if(line.Length>512)continue;
+     var a=line.Split('\t');DateTime data;
+     if(a.Length!=5||a[1]!=m.Groups[1].Value||!DateTime.TryParseExact(a[0],"o",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.RoundtripKind,out data))continue;
+     data=data.ToLocalTime();
+     if(data.Date!=dia.Date||nivel!=""&&a[2]!=nivel||a[3].IndexOf(busca,StringComparison.OrdinalIgnoreCase)<0)continue;
+     a[0]=data.ToString("yyyy-MM-dd HH:mm:ss.fff");filas.Add(a);
+     if(filas.Count==4000)filas=filas.OrderByDescending(x=>x[0]).Take(2000).ToList();
+    }
+   }
+  }
+  return filas.OrderByDescending(x=>x[0]).Take(2000).ToList();
+ }
+}
+sealed class CentralLogs:YumobaWindow {
+ readonly DateTimePicker data=new DateTimePicker{Format=DateTimePickerFormat.Short,MaxDate=DateTime.Today.AddDays(1)};
+ readonly ComboBox cat=new ComboBox(),nivel=new ComboBox();
+ readonly TextBox host;
+ readonly ListView lista=new ListView{View=View.Details,FullRowSelect=true,HideSelection=false,BorderStyle=BorderStyle.None,BackColor=UI.Campo,ForeColor=UI.Texto};
+ readonly Label resumo;
+ readonly Timer timer=new Timer{Interval=1200};
+ List<string[]> linhas=new List<string[]>();
+ volatile bool fechada;
+ volatile int filtro;
+ int versao=-1;bool lendo;
+ ComboBox Opcoes(ComboBox c,int x,int w,string titulo,string[] itens){
+  c.DropDownStyle=ComboBoxStyle.DropDownList;c.Items.Add(titulo);c.Items.AddRange(itens);c.SelectedIndex=0;
+  c.BackColor=UI.Campo;c.ForeColor=UI.Texto;c.AccessibleName=titulo;return UI.Por(this,c,x,43,w,28);
+ }
+ public CentralLogs(){
+  Text="Central de logs";ClientSize=new Size(882,505);StartPosition=FormStartPosition.CenterParent;ShowInTaskbar=false;
+  UI.TextoEm(this,"Data local",18,10,116,26,true).TextAlign=ContentAlignment.MiddleLeft;
+  UI.TextoEm(this,"Categoria",159,10,140,26,true).TextAlign=ContentAlignment.MiddleLeft;
+  UI.TextoEm(this,"Gravidade",318,10,125,26,true).TextAlign=ContentAlignment.MiddleLeft;
+  UI.TextoEm(this,"Servidor",456,10,180,26,true).TextAlign=ContentAlignment.MiddleLeft;
+  UI.Por(this,data,18,43,130,26);Opcoes(cat,159,148,"Todas",RegistroLocal.Categorias);Opcoes(nivel,318,126,"Todas",RegistroLocal.Niveis);
+  host=UI.CampoEm(this,"Servidor",456,42,220);
+  var debug=UI.Check(this,"Debug nesta execução",690,42,180,RegistroLocal.DebugAtivo);
+  debug.CheckedChanged+=delegate{RegistroLocal.DebugAtivo=debug.Checked;RegistroLocal.Gravar("Sistema","Info",debug.Checked?"Debug ativado":"Debug desativado");};
+  UI.Por(this,lista,18,85,846,335);lista.Columns.Add("Horário",122);lista.Columns.Add("Categoria",115);lista.Columns.Add("Nível",78);lista.Columns.Add("Servidor",170);lista.Columns.Add("Evento",338);
+  resumo=UI.TextoEm(this,"Carregando…",18,425,846,25);resumo.TextAlign=ContentAlignment.MiddleLeft;
+  UI.Btn(this,"Abrir pasta",18,458,130,32,()=>Process.Start(new ProcessStartInfo(RegistroLocal.Pasta){UseShellExecute=true}));
+  UI.Btn(this,"Atualizar",158,458,110,32,Atualizar);
+  UI.Btn(this,"Exportar sem endereços",480,458,235,32,Exportar,true);
+  CancelButton=UI.Btn(this,"Fechar",728,458,136,32,Close);
+  data.ValueChanged+=delegate{Atualizar();};cat.SelectedIndexChanged+=delegate{Atualizar();};nivel.SelectedIndexChanged+=delegate{Atualizar();};
+  host.TextChanged+=delegate{filtro++;versao=-1;};
+  Shown+=delegate{timer.Start();Atualizar();};
+  timer.Tick+=delegate{if(versao!=RegistroLocal.Revisao)Carregar();else if(RegistroLocal.Falha!="")resumo.Text="Falha ao gravar logs. "+RegistroLocal.Falha;};
+  FormClosing+=delegate{fechada=true;timer.Stop();};Disposed+=delegate{fechada=true;timer.Dispose();};
+ }
+ void Atualizar(){filtro++;versao=-1;Carregar();}
+ async void Carregar(){
+  if(lendo||fechada)return;
+  lendo=true;int atual=filtro,rev=RegistroLocal.Revisao;
+  var dia=data.Value.Date;var c=cat.SelectedIndex==0?"":cat.Text;var n=nivel.SelectedIndex==0?"":nivel.Text;var h=host.Text.Trim();
+  try{
+   var itens=await System.Threading.Tasks.Task.Run(()=>RegistroLocal.Ler(dia,c,n,h,()=>fechada||atual!=filtro));
+   if(fechada||atual!=filtro)return;
+   versao=rev;linhas=itens;lista.BeginUpdate();
+   try{
+    lista.Items.Clear();
+    foreach(var row in linhas){
+     var item=new ListViewItem(row[0].Substring(11));item.SubItems.AddRange(row.Skip(1).ToArray());
+     item.ForeColor=row[2]=="Erro"?Color.Salmon:row[2]=="Aviso"?UI.Ouro:row[2]=="Debug"?UI.Fraco:UI.Texto;
+     lista.Items.Add(item);
+    }
+   }finally{lista.EndUpdate();}
+   resumo.Text=linhas.Count+" eventos exibidos (até 2.000 mais recentes)   •   Tempo real   •   30 dias   •   30 MiB por arquivo"+(RegistroLocal.Falha==""?"":"   •   Falha de gravação");
+  }catch(Exception e){if(!fechada)resumo.Text="Falha na leitura. "+e.GetType().Name;}
+  finally{lendo=false;}
+ }
+ internal static void Salvar(string path,IEnumerable<string[]> rows){
+  var labels=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+  using(var w=new StreamWriter(path,false,new UTF8Encoding(true))){
+   w.WriteLine("Data local\tCategoria\tNível\tServidor\tEvento");
+   foreach(var r in rows){
+    if(r[3]!="-"&&!labels.ContainsKey(r[3]))labels[r[3]]="Servidor "+(labels.Count+1);
+    w.WriteLine(String.Join("\t",r[0],r[1],r[2],r[3]=="-"?"-":labels[r[3]],r[4]));
+   }
+  }
+ }
+ void Exportar(){
+  if(lendo||versao<0||linhas.Count==0){YumobaMessage.Show("Aguarde a consulta ou ajuste os filtros para exibir registros.");return;}
+  var snapshot=linhas;
+  using(var dlg=new SaveFileDialog{FileName="Yumoba-"+data.Value.ToString("yyyy-MM-dd")+".txt",Filter="Texto UTF-8|*.txt",OverwritePrompt=true})
+   if(dlg.ShowDialog(this)==DialogResult.OK)Salvar(dlg.FileName,snapshot);
  }
 }
 public static class Importacao {
@@ -1921,7 +2197,7 @@ public static class Repositorio {
  var plano=Abrir(Bytes(path),chave);
  try{return Validar(plano);}finally{Array.Clear(plano,0,plano.Length);}
  }
- static void Trocar(string path,byte[] b){
+ internal static void Trocar(string path,byte[] b){
  Directory.CreateDirectory(Path.GetDirectoryName(path));
  var tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
  try{
@@ -2129,6 +2405,34 @@ internal sealed class CamadasSSH {
   return painel==null?null:painel.Controls["TerminalSSH"] as Shell;
  }
  internal Action<Shell,Perfil,Perfil,Panel> Teste {get;set;}
+ internal Action<TabPage> FecharAba;
+ internal Action<TabPage,Perfil> PrepararRede;
+ void PararPontes(Control pai){
+  foreach(var ponte in pai.Controls.OfType<Shell>().Where(x=>x.Name!="TerminalSSH").ToArray())ponte.Dispose();
+ }
+ void Reconectar(Nivel n){
+  if(tab.IsDisposed||pilha.LastOrDefault()!=n||!n.encerrou)return;
+  var perfil=n.perfil.Copia();RegistroLocal.Gravar("SSH","Info","Reconectando",perfil.Host);
+  if(perfil.Temporaria)perfil.Segredo=null;
+  perfil.Ponte=0;
+  bool raiz=pilha.Count==1;
+  pilha.RemoveAt(pilha.Count-1);
+  n.painel.Name="Encerrada";
+  try{
+   if(raiz&&PrepararRede!=null){
+    tab.Text="SSH · "+perfil.Nome.Replace("&","&&");
+    PrepararRede(tab,perfil);
+   }
+   Entrar(perfil);
+   n.painel.Dispose();
+  }catch{
+   if(raiz)PararPontes(tab);
+   while(pilha.Count>0&&pilha.Last().encerrou&&pilha.Last().painel.IsDisposed)pilha.RemoveAt(pilha.Count-1);
+   if(pilha.Count>0){pilha.Last().painel.Hide();pilha.Last().painel.Name="EmEspera";pilha.Last().terminal.EmSalto=true;}
+   pilha.Add(n);n.painel.Name="SessaoSSH";n.painel.Show();n.painel.BringToFront();
+   tab.Text=n.titulo;tab.Tag=n.contexto;throw;
+  }
+ }
  internal void Entrar(Perfil p){
   if(tab.IsDisposed)return;
   var anterior=pilha.LastOrDefault();
@@ -2155,14 +2459,22 @@ internal sealed class CamadasSSH {
   n.terminal.FimSSH=erro=>{
    if(tab.IsDisposed||!pilha.Contains(n))return;
    n.encerrou=true;
-   if(n==pilha.Last()&&pilha.Count>1){
+   if(n.terminal.Inativa||n.terminal.InatividadeRemota())RegistroLocal.Gravar("SSH","Aviso",n.terminal.Inativa?"Tempo limite local":"Inatividade remota",n.perfil.Host);
+   bool salto=pilha.IndexOf(n)>0;
+   if(salto)PararPontes(n.painel);else PararPontes(tab);
+   if(!salto||n.terminal.OferecerRetomada()){
+    n.terminal.MostrarFim(delegate{
+     if(tab.IsDisposed||pilha.LastOrDefault()!=n)return;
+     if(salto)Voltar();else if(FecharAba!=null)FecharAba(tab);else tab.Dispose();
+    },()=>Reconectar(n),salto);
+   }else if(n==pilha.Last()&&pilha.Count>1){
     Voltar();
     if(erro!=null&&!tab.IsDisposed)YumobaMessage.Show(tab,"Não foi possível manter a conexão com "+id+".\n"+erro,"SSH • retorno à conexão anterior");
    }
   };
   pilha.Add(n);
   try{
-   if(anterior!=null){anterior.painel.Name="EmEspera";anterior.painel.Visible=false;}
+   if(anterior!=null){anterior.terminal.EmSalto=true;anterior.painel.Name="EmEspera";anterior.painel.Visible=false;}
    n.painel.Name="SessaoSSH";tab.Controls.Add(n.painel);n.painel.BringToFront();
    n.painel.Controls.Add(n.terminal);
    if(!p.DesativarArquivos)n.terminal.AttachFiles(n.painel,id);
@@ -2186,7 +2498,13 @@ internal sealed class CamadasSSH {
     if(anterior!=null)p.Ponte=Shell.Ponte(n.painel,anterior.perfil.Copia(),p.Host,int.Parse(p.Porta),0,dir,p);
     n.terminal.Abrir(p,dir,debug);
    }
-  }catch{if(anterior!=null&&pilha.LastOrDefault()==n)Voltar();throw;}
+  }catch{
+   if(pilha.LastOrDefault()==n){
+    pilha.RemoveAt(pilha.Count-1);n.painel.Dispose();
+    if(anterior!=null){anterior.terminal.EmSalto=false;anterior.painel.Name="SessaoSSH";anterior.painel.Show();tab.Tag=anterior.contexto;tab.Text=anterior.titulo;}
+   }
+   throw;
+  }
  }
  void Voltar(){
   if(tab.IsDisposed||pilha.Count<2)return;
@@ -2196,7 +2514,7 @@ internal sealed class CamadasSSH {
    antigo.terminal.FimSSH=null;antigo.painel.Dispose();
    n=pilha.Last();
   }while(n.encerrou&&pilha.Count>1);
-  n.painel.Name="SessaoSSH";n.painel.Visible=true;n.painel.BringToFront();
+  n.terminal.EmSalto=false;n.painel.Name="SessaoSSH";n.painel.Visible=true;n.painel.BringToFront();
   tab.Text=n.titulo;tab.Tag=n.contexto;
   n.terminal.ReativarAba();if(tab.Visible)n.terminal.Focus();estado();
  }
@@ -2253,6 +2571,248 @@ class YumobaWindow:Form{
  protected override void OnTextChanged(EventArgs e){base.OnTextChanged(e);if(legenda!=null)legenda.Text="YUMOBA   /   "+Text.ToUpperInvariant();}
  protected override void OnShown(EventArgs e){base.OnShown(e);if(!ampliado){ClientSize=new Size(ClientSize.Width,ClientSize.Height+Altura);ampliado=true;}}
 }
+sealed class CentralAutenticacao:YumobaWindow {
+ internal static bool IdValido(string id){
+  Guid valor;return Guid.TryParseExact(id,"D",out valor)&&valor!=Guid.Empty;
+ }
+ static string Conta,Nome,Email,origemConta;
+ static DateTimeOffset expira;
+ readonly Label estado,identidade;
+ readonly CheckBox manter;
+ static bool restaurando;
+ static int revisao;
+ int revisaoVista;
+ string memoria{get{return arquivo+".conta";}}
+ byte[] ContextoConta(){return Encoding.UTF8.GetBytes("Yumoba/Entra/"+tenant+"/"+cliente);}
+ internal void Lembrar(string identificador){
+  if(String.IsNullOrWhiteSpace(identificador))throw new ArgumentException("Identificador ausente.");
+  var bytes=Encoding.UTF8.GetBytes(identificador);
+  try{Repositorio.Trocar(memoria,ProtectedData.Protect(bytes,ContextoConta(),DataProtectionScope.CurrentUser));}
+  finally{Array.Clear(bytes,0,bytes.Length);}
+ }
+ internal string Lembrada(){
+  if(!IdValido(tenant)||!IdValido(cliente)||!File.Exists(memoria))return null;
+  try{
+   if(new FileInfo(memoria).Length>16384)return null;
+   var bytes=ProtectedData.Unprotect(File.ReadAllBytes(memoria),ContextoConta(),DataProtectionScope.CurrentUser);
+   try{return Encoding.UTF8.GetString(bytes);}finally{Array.Clear(bytes,0,bytes.Length);}
+  }catch(CryptographicException){return null;}catch(IOException){return null;}catch(UnauthorizedAccessException){return null;}
+ }
+ void Esquecer(){
+  if(File.Exists(memoria))File.Delete(memoria);
+  Desconectar();revisao++;Atualizar();
+ }
+ internal static bool MesmaConta(string esperado,string recebido){
+  return !String.IsNullOrWhiteSpace(esperado)&&String.Equals(esperado,recebido,StringComparison.OrdinalIgnoreCase);
+ }
+ internal static async void AoAbrir(Form janela){
+#if ENTRA
+  try{
+   if(!File.Exists(CaminhoPadrao()+".conta"))return;
+   using(var tela=new CentralAutenticacao()){
+    await tela.Restaurar(janela);
+   }
+  }catch(Exception){/* A conta Microsoft é opcional. O acesso local permanece disponível. */}
+#else
+  await System.Threading.Tasks.Task.CompletedTask;
+#endif
+ }
+ readonly Button entrar,sair,configurar;
+ readonly bool gerenciado;
+ readonly string arquivo;
+ string tenant,cliente;
+ static void Desconectar(){Conta=Nome=Email=origemConta=null;expira=DateTimeOffset.MinValue;}
+ static string Campo(System.Security.Claims.ClaimsPrincipal principal,string chave){
+  var valor=principal==null?null:principal.FindFirst(chave);
+  return valor==null?"":valor.Value.Replace("\r"," ").Replace("\n"," ").Trim();
+ }
+ internal void Identificar(System.Security.Claims.ClaimsPrincipal principal,string usuario,DateTimeOffset validade){
+  Nome=Campo(principal,"name");Email=Campo(principal,"email");
+  Conta=String.IsNullOrWhiteSpace(usuario)?Campo(principal,"preferred_username"):usuario;
+  origemConta=tenant+"/"+cliente;expira=validade;
+ }
+ internal void Configurar(string t,string c){
+  if(gerenciado||pendente!=null||Conta!=null)throw new InvalidOperationException("Configuração bloqueada.");
+  if(!IdValido(t)||!IdValido(c)||String.Equals(t,c,StringComparison.OrdinalIgnoreCase))
+   throw new ArgumentException("Informe dois identificadores públicos distintos no formato GUID.");
+  if(tenant!=t||cliente!=c)Esquecer();
+  Repositorio.Trocar(arquivo,Encoding.UTF8.GetBytes(t+"\r\n"+c+"\r\n"));
+  tenant=t;cliente=c;Atualizar();
+ }
+ void EditarRegistro(){
+  using(var f=new YumobaWindow{Text="Registro Microsoft Entra",ClientSize=new Size(566,306),StartPosition=FormStartPosition.CenterParent,ShowInTaskbar=false}){
+   UI.TextoEm(f,"Use apenas o registro do Yumoba aprovado pela TI. Não informe senhas, códigos do Authenticator ou segredos.",18,12,530,46);
+   UI.TextoEm(f,"ID do diretório (Tenant ID)",18,65,530,22,true).TextAlign=ContentAlignment.MiddleLeft;
+   var t=UI.CampoEm(f,"Tenant ID",18,90,530,tenant??"");
+   UI.TextoEm(f,"ID do aplicativo (Client ID)",18,130,530,22,true).TextAlign=ContentAlignment.MiddleLeft;
+   var c=UI.CampoEm(f,"Client ID",18,155,530,cliente??"");
+   UI.TextoEm(f,"Os IDs públicos ficam neste perfil do Windows. A conta é opcional.",18,195,530,40);
+   f.CancelButton=UI.Btn(f,"Cancelar",304,250,110,34,f.Close);
+   f.AcceptButton=UI.Btn(f,"Salvar IDs",424,250,124,34,delegate{Configurar(t.Text.Trim(),c.Text.Trim());f.Close();},true);
+   f.ShowDialog(this);
+  }
+ }
+ System.Threading.CancellationTokenSource pendente;
+ internal static void Abrir(Form dono){
+  using(var tela=new CentralAutenticacao())tela.ShowDialog(dono);
+ }
+ Label Texto(Panel p,string valor,int y,int altura,bool titulo=false){
+  var l=UI.TextoEm(p,valor,18,y,p.Width-36,altura,titulo);
+  l.TextAlign=ContentAlignment.MiddleLeft;
+  if(titulo){l.Font=UI.Fonte(15,true);l.ForeColor=UI.Azul;}
+  return l;
+ }
+ static string CaminhoPadrao(){return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Yumoba","v6","entra.ids");}
+ internal CentralAutenticacao():this(CaminhoPadrao()){}
+ internal CentralAutenticacao(string caminho){
+  arquivo=caminho;
+  tenant=Environment.GetEnvironmentVariable("YUMOBA_ENTRA_TENANT_ID");
+  cliente=Environment.GetEnvironmentVariable("YUMOBA_ENTRA_CLIENT_ID");
+  gerenciado=!String.IsNullOrWhiteSpace(tenant)||!String.IsNullOrWhiteSpace(cliente);
+  if(!gerenciado&&File.Exists(arquivo)){
+   try{
+    var ids=File.ReadLines(arquivo).Take(3).ToArray();
+    if(ids.Length==2&&IdValido(ids[0])&&IdValido(ids[1])){tenant=ids[0];cliente=ids[1];}
+   }catch(IOException){}catch(UnauthorizedAccessException){}
+  }
+  Text="Central de autenticação";ClientSize=new Size(624,500);
+  StartPosition=FormStartPosition.CenterParent;ShowInTaskbar=false;
+  var proxy=UI.Por(this,new Panel{BackColor=UI.Area},14,225,596,212);
+  Texto(proxy,"Senhasegura   /   Acesso RDP",9,26,true);
+  Texto(proxy,"Código de seis dígitos",40,21,true);
+  Texto(proxy,"Abra o Microsoft Authenticator no celular e digite o código atual da conta corporativa na tela do proxy. O Yumoba não lê nem salva esse código.",62,43);
+  Texto(proxy,"Autenticação externa",109,23,true);
+  Texto(proxy,"Se o proxy oferecer essa opção, use o QR ou o endereço exibido na sessão que você iniciou. Confira o domínio e o aplicativo antes de aprovar.",134,43);
+  UI.Btn(proxy,"Guia oficial do senhasegura",18,178,235,28,()=>AbrirPaginaOficial("https://docs.senhasegura.io/docs/how-to-access-proxies-with-device-authorization"));
+  UI.Btn(proxy,"Autorização Microsoft no navegador",265,178,313,28,delegate{
+   if(YumobaMessage.Show(this,"A tela de autenticação externa do RDP que você iniciou indica microsoft.com/devicelogin?\n\nUse apenas o código de dispositivo dessa tela. Não digite o código de seis dígitos do Authenticator nesse campo.","Confirmar endereço do proxy",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
+   AbrirPaginaOficial("https://microsoft.com/devicelogin");
+  });
+  var ms=UI.Por(this,new Panel{BackColor=UI.Area},14,12,596,203);
+  Texto(ms,"Conta Microsoft   /   Login opcional",9,26,true);
+  estado=Texto(ms,"",39,24,true);estado.Name="EstadoEntra";
+  identidade=Texto(ms,"",64,46);identidade.Name="IdentidadeEntra";
+  entrar=UI.Btn(ms,"Entrar com Microsoft",18,116,196,34,Entrar,true);entrar.Name="EntrarEntra";
+  sair=UI.Btn(ms,"Desconectar",222,116,145,34,Esquecer);
+  sair.Name="SairEntra";sair.AccessibleDescription="Desconecta apenas do Yumoba.";
+  configurar=UI.Btn(ms,"Configurar IDs",375,116,202,34,EditarRegistro);configurar.Name="ConfigurarEntra";
+  manter=UI.Check(ms,"Manter conectado neste Windows",18,160,296,true);
+  manter.Name="ManterEntra";
+  var aviso=UI.TextoEm(ms,"O RDP pode exigir MFA.",318,157,260,33);
+  aviso.TextAlign=ContentAlignment.MiddleRight;aviso.ForeColor=UI.Fraco;
+  UI.Btn(this,"Métodos de segurança",14,452,205,34,()=>AbrirPaginaOficial("https://mysignins.microsoft.com/security-info"));
+  UI.Btn(this,"Requisitos para a TI",230,452,200,34,()=>YumobaMessage.Show(this,
+   "Solicite o registro do Yumoba como cliente público de desktop no Microsoft Entra ID. Peça o ID do diretório e o ID do aplicativo.\n\nRedirecionamento WAM para a TI configurar\nms-appx-web://microsoft.aad.brokerplugin/{client_id}\n\nNão é necessário um segredo de aplicativo.","Login Microsoft"));
+  var fechar=UI.Btn(this,"Voltar",500,452,110,34,Close);CancelButton=fechar;
+  var relogio=new Timer{Interval=1000};
+  relogio.Tick+=async delegate{
+   if(pendente!=null)return;
+   if(revisaoVista!=revisao)Atualizar();
+   if(Conta!=null&&DateTimeOffset.UtcNow>=expira){
+    Atualizar();
+#if ENTRA
+    await Restaurar(this);
+#endif
+   }
+  };
+  Shown+=async delegate{
+   relogio.Start();
+#if ENTRA
+   if(Conta==null&&File.Exists(memoria))await Restaurar(this);
+#endif
+  };
+  Disposed+=delegate{relogio.Dispose();};
+  FormClosing+=delegate{if(pendente!=null)pendente.Cancel();};
+  Atualizar();
+ }
+ static void AbrirPaginaOficial(string destino){Process.Start(new ProcessStartInfo(destino){UseShellExecute=true});}
+ void Atualizar(){
+  if(DateTimeOffset.UtcNow>=expira||origemConta!=tenant+"/"+cliente)Desconectar();
+  bool habilitado=IdValido(tenant)&&IdValido(cliente)&&!String.Equals(tenant,cliente,StringComparison.OrdinalIgnoreCase);
+#if !ENTRA
+  habilitado=false;
+#endif
+  revisaoVista=revisao;
+  bool salva=File.Exists(memoria);
+  bool livre=pendente==null&&!restaurando;
+  entrar.Enabled=habilitado&&Conta==null&&livre;
+  manter.Enabled=entrar.Enabled;
+  if(Conta!=null)manter.Checked=salva;
+  entrar.BackColor=entrar.Enabled?UI.Ativo:UI.Barra;
+  configurar.BackColor=!habilitado&&!gerenciado?UI.Ativo:UI.Barra;
+  sair.Enabled=(Conta!=null||salva)&&livre;
+  sair.Text=Conta==null&&salva?"Esquecer conta":"Desconectar";
+  configurar.Enabled=!gerenciado&&Conta==null&&livre;
+  configurar.Text=gerenciado?"Gerenciado pela TI":"Configurar IDs";
+  if(restaurando){estado.Text="Reconectando…";identidade.Text="Verificando a conta escolhida com o Windows.";return;}
+  estado.Text=Conta!=null?"Conectado":habilitado?"Desconectado":"Login indisponível • falta configurar o Microsoft Entra";
+  identidade.Text=Conta!=null?(Nome.Length>0?Nome:"Conta corporativa")+"\n"+(Email.Length>0?"E-mail · "+Email:Conta.Length>0?"Usuário · "+Conta:"E-mail não informado"):
+    habilitado&&salva?"Não foi possível restaurar a sessão. Verifique a rede e clique em Entrar com Microsoft para confirmar a conta.":
+    habilitado?"Entre pelo seletor de contas do Windows quando quiser. Você pode continuar usando o Yumoba sem login.":
+    gerenciado?"Configuração incompleta. Peça à TI que confira os dois IDs do Microsoft Entra.":"Peça à TI o registro do Yumoba. Em Configurar IDs, informe o Tenant ID e o Client ID do aplicativo. Isso não altera o acesso RDP.";
+ }
+#if ENTRA
+ internal static IPublicClientApplication Criar(string tenant,string cliente,IntPtr hwnd){
+  if(!IdValido(tenant)||!IdValido(cliente))throw new ArgumentException();
+  return PublicClientApplicationBuilder.Create(cliente)
+   .WithAuthority("https://login.microsoftonline.com/"+tenant)
+   .WithRedirectUri("ms-appx-web://microsoft.aad.brokerplugin/"+cliente)
+   .WithParentActivityOrWindow(()=>hwnd)
+   .WithBroker(new BrokerOptions(BrokerOptions.OperatingSystems.Windows){ListOperatingSystemAccounts=true}).Build();
+ }
+ static readonly string[] escopos={"openid","profile","email"};
+ internal async System.Threading.Tasks.Task Restaurar(Form janela){
+  if(restaurando||pendente!=null||Conta!=null||janela.IsDisposed)return;
+  var id=Lembrada();if(String.IsNullOrWhiteSpace(id))return;
+  restaurando=true;revisao++;if(Visible)Atualizar();
+  try{
+   using(var limite=new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(20))){
+    var app=Criar(tenant,cliente,janela.Handle);
+    var busca=app.GetAccountsAsync();
+    if(await System.Threading.Tasks.Task.WhenAny(busca,System.Threading.Tasks.Task.Delay(20000,limite.Token))!=busca)return;
+    var contas=await busca;
+    if(limite.IsCancellationRequested||janela.IsDisposed)return;
+    var conta=contas.FirstOrDefault(x=>x.HomeAccountId!=null&&MesmaConta(id,x.HomeAccountId.Identifier));
+    if(conta==null)return;
+    var resposta=await app.AcquireTokenSilent(escopos,conta).ExecuteAsync(limite.Token);
+    if(janela.IsDisposed||limite.IsCancellationRequested||resposta.Account==null||resposta.Account.HomeAccountId==null||
+       !MesmaConta(id,resposta.Account.HomeAccountId.Identifier)||!MesmaConta(id,Lembrada())||
+       !String.Equals(resposta.TenantId,tenant,StringComparison.OrdinalIgnoreCase)||resposta.ExpiresOn<=DateTimeOffset.UtcNow)return;
+    Identificar(resposta.ClaimsPrincipal,resposta.Account.Username,resposta.ExpiresOn);
+   }
+  }catch(MsalException){}catch(OperationCanceledException){}catch(Exception){/* Sem confirmação, manter desconectado. */}
+  finally{restaurando=false;revisao++;if(!IsDisposed)Atualizar();}
+ }
+ async void Entrar(){
+  if(!entrar.Enabled||pendente!=null||restaurando)return;
+  var cancelamento=pendente=new System.Threading.CancellationTokenSource();
+  cancelamento.CancelAfter(TimeSpan.FromMinutes(3));
+  entrar.Enabled=sair.Enabled=manter.Enabled=configurar.Enabled=false;estado.Text="Aguardando a Microsoft…";identidade.Text="Conclua a autenticação na janela do Windows ou feche esta tela para cancelar.";
+  string erro=null;
+  try{
+   var app=Criar(tenant,cliente,Handle);
+   var resposta=await app.AcquireTokenInteractive(escopos)
+    .WithPrompt(Prompt.SelectAccount).ExecuteAsync(cancelamento.Token);
+   if(cancelamento.IsCancellationRequested||IsDisposed)return;
+   if(!String.Equals(resposta.TenantId,tenant,StringComparison.OrdinalIgnoreCase)||resposta.Account==null)
+    throw new InvalidOperationException();
+   if(resposta.ExpiresOn<=DateTimeOffset.UtcNow)throw new InvalidOperationException();
+   if(File.Exists(memoria))File.Delete(memoria);
+   Identificar(resposta.ClaimsPrincipal,resposta.Account.Username,resposta.ExpiresOn);
+   if(manter.Checked){
+    try{Lembrar(resposta.Account.HomeAccountId==null?null:resposta.Account.HomeAccountId.Identifier);}
+    catch(Exception){erro="Login concluído apenas nesta execução. Não foi possível guardar a preferência.";}
+   }
+  }catch(OperationCanceledException){erro="Login cancelado ou tempo esgotado.";}
+   catch(MsalException ex){erro=ex.ErrorCode=="authentication_canceled"?"Login cancelado.":"A Microsoft não concluiu o login. Confira o registro com a TI.";}
+   catch(Exception){erro="Não foi possível iniciar o login. Verifique o componente de autenticação do Windows.";}
+  finally{pendente=null;cancelamento.Dispose();if(!IsDisposed){Atualizar();if(erro!=null)identidade.Text=erro;}}
+ }
+#else
+ void Entrar(){}
+#endif
+}
+
 static class YumobaMessage{
  static DialogResult Mostrar(IWin32Window dono,string texto,string titulo,MessageBoxButtons botoes,MessageBoxDefaultButton padrao){
   texto=texto??"";titulo=String.IsNullOrWhiteSpace(titulo)?"Yumoba":titulo;
@@ -2469,7 +3029,7 @@ class Painel:Form{
  AtualizarHome();Estado();
  }
  void Estado(){
- var p=Contexto();status.Text="  "+(p==null?"Yumoba  •  v6.13.9":p.Tipo+"     "+p.Nome+"     "+p.Host+(String.IsNullOrEmpty(p.Porta)?"":"  ·  "+p.Porta)+(String.IsNullOrEmpty(p.Via)?"":"     via gateway SSH"))+"      |      "+Math.Max(0,abas.TabPages.Count-1+(fixada==null?0:1))+" abas abertas";
+ var p=Contexto();status.Text="  "+(p==null?"Yumoba  •  v7.0.0":p.Tipo+"     "+p.Nome+"     "+p.Host+(String.IsNullOrEmpty(p.Porta)?"":"  ·  "+p.Porta)+(String.IsNullOrEmpty(p.Via)?"":"     via gateway SSH"))+"      |      "+Math.Max(0,abas.TabPages.Count-1+(fixada==null?0:1))+" abas abertas";
  }
  void AtualizarHome(){
  if(atalhos==null)return;
@@ -2539,7 +3099,7 @@ class Painel:Form{
  if(tipo=="RDP"){
  if(Regex.IsMatch(texto,@"\]\d+@"))throw new Exception("Informe o token somente no prompt do cofre.");
  var m=Regex.Match(texto,@"^(?:(?<u>[^\s]+)@)?(?<h>\[[\da-fA-F:]+\]|[^:@\s]+)(?::(?<p>\d+))?$");
- if(!m.Success&&texto.Contains("@"))throw new Exception("Use o formato usuário@servidor ou abra Sessão → RDP → Senhasegura.");
+ if(!m.Success&&texto.Contains("@"))throw new Exception("Abra Sessão → RDP e preencha Servidor e Usuário separadamente.");
  if(m.Success){p.Host=m.Groups["h"].Value.Trim('[',']');p.Usuario=m.Groups["u"].Value;if(m.Groups["p"].Success)p.Porta=m.Groups["p"].Value;}}
  Iniciar(p,false);
  }
@@ -2589,6 +3149,8 @@ class Painel:Form{
  if(menuAba==null){
  var m=menuAba=MenuPersistente();
  Comando(m.Items,"Duplicar conexão",Abrir);Comando(m.Items,"Editar perfil…",()=>EditarSelecionada(false));
+ var autenticar=Comando(m.Items,"Central de autenticação…",()=>CentralAutenticacao.Abrir(this));
+ m.Opening+=delegate{var tab=m.Tag as TabPage;var perfil=tab==null?null:tab.Tag as Perfil;autenticar.Visible=perfil!=null&&perfil.Tipo=="RDP";};
  Comando(m.Items,"Fechar",()=>{var t=m.Tag as TabPage;if(t!=null&&!t.IsDisposed)Fechar(t);});
  }
  menuAba.Tag=alvo;return menuAba;
@@ -2684,14 +3246,14 @@ class Painel:Form{
 
 
  void Ajuda(){
- YumobaMessage.Show(this,"Yumoba v6.13.9"+Environment.NewLine+Environment.NewLine+"Ctrl+Shift+J    SSH via servidor atual na mesma aba\nCtrl+Shift+C / V    Copiar e colar em SSH\nRDP    Ative Copiar na barra e use Ctrl+C / V\nCtrl+N    Nova sessão\nCtrl+E    Editar sessão\nCtrl+W    Fechar aba fora do terminal\nCtrl+Shift+D    Dividir ou reunir SSH\nCtrl+Tab    Próxima aba\nCtrl+B    Ocultar ou mostrar sessões\nCtrl+F    Buscar sessões\nF11    Tela cheia da sessão ativa ou voltar\nCtrl+Alt+Pause    Alternar tela cheia nativa RDP\n\nSSH e RDP abrem em abas. O painel SFTP usa a conexão SSH. Perfis independentes de SFTP e túneis usam OpenSSH. Os perfis da v5 continuam separados.","Sobre o Yumoba");
+ YumobaMessage.Show(this,"Yumoba v7.0.0"+Environment.NewLine+Environment.NewLine+"SSH encerrado: R reconecta, Q fecha a aba ou volta ao servidor anterior, S salva a saída.\nCtrl+Shift+J    SSH via servidor atual na mesma aba\nCtrl+Shift+C / V    Copiar e colar em SSH\nRDP    Ative Copiar na barra e use Ctrl+C / V\nCtrl+N    Nova sessão\nCtrl+E    Editar sessão\nCtrl+W    Fechar aba fora do terminal\nCtrl+Shift+D    Dividir ou reunir SSH\nCtrl+Tab    Próxima aba\nCtrl+B    Ocultar ou mostrar sessões\nCtrl+F    Buscar sessões\nF11    Tela cheia da sessão ativa ou voltar\nCtrl+Alt+Pause    Alternar tela cheia nativa RDP\n\nSSH e RDP abrem em abas. O painel SFTP usa a conexão SSH. Perfis independentes de SFTP e túneis usam OpenSSH. Os perfis da v5 continuam separados.","Sobre o Yumoba");
  }
  ToolStripMenuItem Comando(ToolStripItemCollection itens,string nome,Action acao,Keys atalho=Keys.None){
- var item=new ToolStripMenuItem(nome){ForeColor=UI.Texto,BackColor=UI.Area,ShortcutKeys=atalho};
+ var item=new ToolStripMenuItem(Idioma.T(nome)){ForeColor=UI.Texto,BackColor=UI.Area,ShortcutKeys=atalho};
  itens.Add(item);item.Click+=delegate{UI.Tentar(acao);};return item;
  }
  ToolStripItemCollection GrupoMenu(string titulo){
- var g=new ToolStripMenuItem(titulo){ForeColor=UI.Texto};g.DropDown.Renderer=new Escuro();g.DropDown.BackColor=UI.Area;
+ var g=new ToolStripMenuItem(Idioma.T(titulo)){ForeColor=UI.Texto};g.DropDown.Renderer=new Escuro();g.DropDown.BackColor=UI.Area;
  menu.Items.Add(g);return g.DropDownItems;
  }
 
@@ -2809,7 +3371,7 @@ class Painel:Form{
  async void ConsultarVersao(bool manual){
  try{
  var path=Preferencia("releases.txt");if(!File.Exists(path))return;
- var repo=File.ReadAllText(path).Trim();if(!RepoValido(repo))return;
+ if(new FileInfo(path).Length>512)return;var repo=File.ReadAllText(path).Trim();if(!RepoValido(repo))return;
  var req=(System.Net.HttpWebRequest)System.Net.WebRequest.Create("https://api.github.com/repos/"+repo+"/releases/latest");
  req.UserAgent="Yumoba";req.AllowAutoRedirect=false;req.UseDefaultCredentials=false;req.ReadWriteTimeout=10000;
  string json;
@@ -2871,12 +3433,14 @@ class Painel:Form{
  Comando(s,"Conectar",Abrir);Comando(s,"Editar…",()=>EditarSelecionada(false),Keys.Control|Keys.E);
  Comando(s,"Duplicar perfil…",()=>EditarSelecionada(true));Comando(s,"Excluir perfil…",Apagar);
  Comando(s,"Fechar aba",()=>Fechar(Visivel()),Keys.Control|Keys.W);Comando(s,"Sair",Close);
- s=GrupoMenu("&Exibir");
+ s=GrupoMenu("&Exibir"); Comando(s,"Personalizar…",()=>Aparencia.Abrir(this,dir));
  Comando(s,"Início",()=>abas.SelectedTab=inicio);
  Comando(s,"Barra lateral",AlternarSessoes,Keys.Control|Keys.B);
  Comando(s,"Localizar sessão",MostrarBarra,Keys.Control|Keys.F);
  Comando(s,"Dividir ou reunir SSH",Dividir,Keys.Control|Keys.Shift|Keys.D);Comando(s,"Tela cheia",Ampliar,Keys.F11);
  s=GrupoMenu("&Ferramentas");
+ Comando(s,"Central de logs…",()=>{var logs=OwnedForms.OfType<CentralLogs>().FirstOrDefault();if(logs==null)new CentralLogs().Show(this);else logs.Activate();});
+ Comando(s,"Conta Microsoft e autenticação…",()=>CentralAutenticacao.Abrir(this));
  trava=Comando(s,"Bloquear Windows após 10 min sem atividade",AlternarBloqueio);
  Comando(s,"Verificar atualizações ao abrir…",DefinirAtualizacao);Comando(s,"Senha mestra…",()=>Repositorio.Configurar(db,dados));Comando(s,"Arquivos SFTP",AbrirSftp);Comando(s,"SFTP externo…",SftpExterno);
  foreach(var nome in new[]{"Local","Remoto","SOCKS5"}){var t=nome;Comando(s,"Túnel "+nome+"…",()=>Editar(null,false,t));}
@@ -2909,7 +3473,7 @@ class Painel:Form{
  using(var b=new SolidBrush(i==idx?UI.Fundo:UI.Barra))g.FillRectangle(b,x,1,w,33);
  if(i==idx)using(var b=new SolidBrush(UI.Azul))g.FillRectangle(b,x,0,w,2);
  int iconIndex=imagens.Images.IndexOfKey(p==null?"Início":p.Tipo);if(iconIndex>=0)imagens.Draw(g,x+8,9,17,17,iconIndex);
- TextRenderer.DrawText(g,p==null?"Início":p.Nome,Font,new Rectangle(x+30,2,w-52,30),i==idx?UI.Texto:UI.Fraco,TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix);
+ TextRenderer.DrawText(g,p==null?Idioma.T("Início"):p.Nome,Font,new Rectangle(x+30,2,w-52,30),i==idx?UI.Texto:UI.Fraco,TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix);
  if(j>=0)TextRenderer.DrawText(g,"×",Font,new Rectangle(x+w-23,0,22,33),UI.Fraco,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);
  }
  }
@@ -3056,7 +3620,7 @@ class Painel:Form{
  }
  void Construir(){
  Icon=Icon.ExtractAssociatedIcon(typeof(Painel).Assembly.Location);
- Text="Yumoba v6.13.9";Font=UI.Fonte(13);AutoScaleMode=AutoScaleMode.None;ForeColor=UI.Texto;BackColor=UI.Fundo;StartPosition=FormStartPosition.CenterScreen;FormBorderStyle=FormBorderStyle.None;
+ Text="Yumoba v7.0.0";Font=UI.Fonte(13);AutoScaleMode=AutoScaleMode.None;ForeColor=UI.Texto;BackColor=UI.Fundo;StartPosition=FormStartPosition.CenterScreen;FormBorderStyle=FormBorderStyle.None;
   MinimumSize=new Size(800,500);var work=Screen.FromPoint(Cursor.Position).WorkingArea;ClientSize=new Size(Math.Max(800,Math.Min(1230,work.Width-60)),Math.Max(500,Math.Min(765,work.Height-90)));
  imagens.ImageSize=new Size(15,15);imagens.ColorDepth=ColorDepth.Depth32Bit;
  foreach(var k in UI.tipos.Concat(new[]{"Pasta","Início","Nova"})){imagens.Images.Add(k,UI.Icone(k,15));imagens.Images.Add(k+"Aberta",UI.IconeAberta(k,15));}
@@ -3151,7 +3715,7 @@ class Painel:Form{
  if(p.Tipo=="Externo"){Process.Start(cmd);return;}
  if(p.Tipo=="RDP"){
  var tab=Nova(p);
- try{Rede(tab,p);var r=DesktopRdp.Anexar(tab);r.Preparar(p);r.Cliente().Connect();}catch{Fechar(tab);throw;}return;
+ RegistroLocal.Gravar("RDP","Info","Conexão solicitada",p.Host);try{Rede(tab,p);var r=DesktopRdp.Anexar(tab);r.Preparar(p);r.Cliente().Connect();r.Monitorar(p.Host);}catch(Exception e){RegistroLocal.Gravar("RDP","Erro","Falha "+e.GetType().Name,p.Host);Fechar(tab);throw;}return;
  }
  if(p.Tipo!="SSH"){Process.Start(cmd);return;}
  if(string.IsNullOrEmpty(p.Usuario))p.Usuario=Environment.UserName;
@@ -3160,7 +3724,7 @@ class Painel:Form{
    if(iguais.Count==1){p.Id=iguais[0].Id;if(String.IsNullOrEmpty(iguais[0].Arquivo))p.Segredo=iguais[0].Segredo;}
   }
   p.ConsultarSalto=BuscarSenhaSalto;p.PersistirSalto=SalvarSenhaSalto;
-  var t=Nova(p);try{Rede(t,p);new CamadasSSH(t,dir,debug,Estado).Entrar(p);}
+  var t=Nova(p);try{Rede(t,p);new CamadasSSH(t,dir,debug,Estado){FecharAba=Fechar,PrepararRede=Rede}.Entrar(p);}
 catch{Fechar(t);throw;}
  }
  internal static Perfil SelecionarContexto(bool naLista,Perfil selecionado,Perfil ativo){
@@ -3186,31 +3750,13 @@ catch{Fechar(t);throw;}
  var arquivo=DestinoSftp(Contexto());
  arquivo.Validar();
  var alvo=(String.IsNullOrEmpty(arquivo.Usuario)?"":arquivo.Usuario+"@")+arquivo.Host+" • porta "+arquivo.Porta;
- if(YumobaMessage.Show(this,"Abrir uma nova conexão SFTP externa para "+alvo+"?"+Environment.NewLine+"O OpenSSH pode solicitar autenticação própria. A senha salva não será enviada ao processo externo.","Yumoba v6 • SFTP",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes)
+ if(YumobaMessage.Show(this,"Abrir uma nova conexão SFTP externa para "+alvo+"?"+Environment.NewLine+"O OpenSSH pode solicitar autenticação própria. A senha salva não será enviada ao processo externo.","Yumoba v7 • SFTP",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes)
  Iniciar(arquivo,false);
  }
  void Abrir(){
  var p=Contexto();if(p==null){Editar(null,false);return;}
  if(p.Tipo=="Externo"&&YumobaMessage.Show("Abra apenas arquivos confiáveis. Abrir "+p.Arquivo+"?","Perfil externo",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
  Iniciar(p,false);
- }
- static string PrimeiraInstalacao(int linha){
- string nome="Yumoba-v"+linha+".exe";
- string destino=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","Yumoba",nome);
- if(File.Exists(destino))return null;
- var escolha=YumobaMessage.Show("Instalar o Yumoba para sua conta em\n"+destino+"?\n\nSim: instalar e abrir.\nNão: usar a cópia portátil.","Yumoba • Instalação",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Question);
- if(escolha==DialogResult.Cancel)throw new OperationCanceledException();
- if(escolha==DialogResult.No)return null;
- Directory.CreateDirectory(Path.GetDirectoryName(destino));
- var tmp=destino+"."+Guid.NewGuid().ToString("N")+".tmp";
- try{File.Copy(Application.ExecutablePath,tmp);File.Move(tmp,destino);}
- finally{if(File.Exists(tmp))File.Delete(tmp);}
- var pastaApp=Path.GetDirectoryName(destino);
- var arquivosApp=Directory.GetFiles(Path.Combine(Path.GetDirectoryName(Application.ExecutablePath),"Assets"),"*.*").Where(File.Exists);
- foreach(var icone in arquivosApp){
-  string assetsApp=Path.Combine(pastaApp,"Assets");Directory.CreateDirectory(assetsApp);string alvo=Path.Combine(assetsApp,Path.GetFileName(icone));File.Copy(icone,alvo,true);
- }
- return destino;
  }
  internal static bool PrepararDev(string origem,string destino){
  if(File.Exists(destino)||File.Exists(destino+".bak")||!File.Exists(origem))return false;
@@ -3229,12 +3775,14 @@ catch{Fechar(t);throw;}
  }finally{if(File.Exists(tmp))File.Delete(tmp);}
  }
  [STAThread] static void Main(string[] args){
- string novaCopia=null;
+
  Application.EnableVisualStyles();
  using(var m=new System.Threading.Mutex(false,@"Local\YumobaV6")){
- bool livre=true;try{livre=m.WaitOne(0);}catch(System.Threading.AbandonedMutexException){}if(!livre){YumobaMessage.Show("Yumoba v6.13 já está aberto.");return;}
- try{novaCopia=PrimeiraInstalacao(6);if(novaCopia!=null)return;PrepararDev(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Yumoba","v5","perfis.xml"),db);Repositorio.Inicializar(db,()=>Repositorio.Pedir("Desbloquear Yumoba v6",false),true);
- using(var w=new Painel()){w.Shown+=delegate{w.Vigiar();w.VerificarLote();w.ConsultarVersao(false);};Application.Run(w);}}catch(OperationCanceledException){}catch(CryptographicException){YumobaMessage.Show("Não foi possível abrir os perfis protegidos. Confira a senha mestra, a conta Windows e a integridade dos arquivos.");}catch(Exception e){YumobaMessage.Show(e.Message);}finally{Repositorio.Limpar();m.ReleaseMutex();if(novaCopia!=null)UI.Tentar(()=>Process.Start(new ProcessStartInfo(novaCopia){UseShellExecute=false}));}
+ bool livre=true;try{livre=m.WaitOne(0);}catch(System.Threading.AbandonedMutexException){}if(!livre){YumobaMessage.Show("Yumoba v7.0 já está aberto.");return;}
+ RegistroLocal.Iniciar(dir);
+ Application.ThreadException+=delegate(object sender,System.Threading.ThreadExceptionEventArgs argsErro){RegistroLocal.Erro(argsErro.Exception);YumobaMessage.Show("Falha na interface. Confira a Central de logs antes de continuar.","Yumoba");};
+ try{PrepararDev(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Yumoba","v5","perfis.xml"),db);Repositorio.Inicializar(db,()=>Repositorio.Pedir("Desbloquear Yumoba v7",false),true);
+ Aparencia.Ler(dir);using(var w=new Painel()){w.Shown+=delegate{RegistroLocal.Medir();CentralAutenticacao.AoAbrir(w);w.Vigiar();w.VerificarLote();w.ConsultarVersao(false);};Application.Run(w);}}catch(OperationCanceledException){}catch(CryptographicException){RegistroLocal.Gravar("Segurança","Erro","Falha ao desbloquear perfis");YumobaMessage.Show("Não foi possível abrir os perfis protegidos. Confira a senha mestra, a conta Windows e a integridade dos arquivos.");}catch(Exception e){RegistroLocal.Erro(e);YumobaMessage.Show(e.Message);}finally{RegistroLocal.Parar();Repositorio.Limpar();m.ReleaseMutex();}
  }
  }
 }
@@ -3248,6 +3796,168 @@ public class Regra {
  public Regra(){}
  public Regra(string a,string b,string c){Escuta=a;Alvo=b;Porta=c;}
 }
+static class Idioma {
+ internal static bool ingles;
+ static readonly Dictionary<string,string> tabelas=new Dictionary<string,string>{
+  {"&Sessões","&Sessions"},
+  {"&Exibir","&View"},
+  {"&Ferramentas","&Tools"},
+  {"Central de logs…","Log viewer…"},
+  {"A&bas","Ta&bs"},
+  {"A&juda","&Help"},
+  {"Importar sessões do MobaXterm…","Import MobaXterm sessions…"},
+  {"Exportar perfis criptografados…","Export encrypted profiles…"},
+  {"Importar perfis criptografados…","Import encrypted profiles…"},
+  {"Nova sessão…","New session…"},
+  {"Grupos…","Groups…"},
+  {"Restaurar sessões e grupos…","Restore sessions and groups…"},
+  {"Conectar","Connect"},
+  {"Editar…","Edit…"},
+  {"Duplicar perfil…","Duplicate profile…"},
+  {"Excluir perfil…","Delete profile…"},
+  {"Fechar aba","Close tab"},
+  {"Sair","Exit"},
+  {"Personalizar…","Customize…"},
+  {"Início","Home"},
+  {"Barra lateral","Sidebar"},
+  {"Localizar sessão","Find session"},
+  {"Dividir ou reunir SSH","Split or merge SSH"},
+  {"Tela cheia","Full screen"},
+  {"Conta Microsoft e autenticação…","Microsoft account and authentication…"},
+  {"Bloquear Windows após 10 min sem atividade","Lock Windows after 10 minutes of inactivity"},
+  {"Verificar atualizações ao abrir…","Check for updates at startup…"},
+  {"Senha mestra…","Master password…"},
+  {"Arquivos SFTP","SFTP files"},
+  {"SFTP externo…","External SFTP…"},
+  {"Túnel Local…","Local tunnel…"},
+  {"Túnel Remoto…","Remote tunnel…"},
+  {"Túnel SOCKS5…","SOCKS5 tunnel…"},
+  {"Copiar e colar • SSH e RDP…","Copy and paste • SSH and RDP…"},
+  {"Nova sessão SSH…","New SSH session…"},
+  {"Nova área de trabalho…","New remote desktop…"},
+  {"Duplicar conexão","Duplicate connection"},
+  {"Próxima aba","Next tab"},
+  {"Aba anterior","Previous tab"},
+  {"Sobre e atalhos","About and shortcuts"},
+  {"Sessão","Session"},
+  {"Editar","Edit"},
+  {"Duplicar","Duplicate"},
+  {"Sessões","Sessions"},
+  {"Grupos","Groups"},
+  {"Copiar","Copy"},
+  {"Túneis","Tunnels"},
+  {"Dividir","Split"},
+  {"Fechar","Close"},
+  {"Ajuda","Help"},
+  {"Personalizar","Customize"},
+  {"Tema da interface","Interface theme"},
+  {"Fonte do SSH (px)","SSH font (px)"},
+  {"Destacar palavras e caminhos no SSH","Highlight words and paths in SSH"},
+  {"Restaurar padrão","Reset to defaults"},
+  {"Cancelar","Cancel"},
+  {"Aplicar","Apply"},
+  {"SSH   /   Prévia","SSH   /   Preview"},
+  {"Oceano","Ocean"},
+  {"Ametista","Amethyst"},
+  {"Grafite","Graphite"},
+ };
+ internal static string T(string texto){string t;return ingles&&texto!=null&&tabelas.TryGetValue(texto,out t)?t:texto;}
+}
+static class Aparencia {
+ internal static int tema, tamanho=12;
+ internal static bool destacar=true;
+ internal static readonly string[] nomes={"Original","Oceano","Ametista","Grafite"};
+ // Fundo, barra, área, campo, linha, destaque, seleção, terminal, botão principal.
+ internal static readonly Color[][] cores=new[]{
+  "161d27 243040 1c2736 181a1e 42464c 4edac6 195a5f 101b29 0a6d69",
+  "101c30 203a58 172941 101929 385675 76caff 214a75 081425 195b91",
+  "211a31 392e50 2d2340 191328 58466d d4a5ff 563779 150f21 704398",
+  "191a1c 323335 252628 141517 494b50 ffc46b 67451d 101113 865018"
+ }.Select(row=>row.Split(' ').Select(v=>Color.FromArgb(255,Color.FromArgb(Convert.ToInt32(v,16)))).ToArray()).ToArray();
+ internal static Color Terminal{get{return cores[tema][7];}}
+ internal static Color Botao{get{return cores[tema][8];}}
+ static void Definir(int i,int px,bool realce){
+  tema=i;tamanho=px;destacar=realce;var c=cores[i];
+  UI.Fundo=c[0];UI.Barra=c[1];UI.Area=c[2];UI.Campo=c[3];UI.Linha=c[4];UI.Azul=c[5];UI.Ativo=c[6];
+ }
+ internal static void Ler(string dir){
+  try{
+   var path=Path.Combine(dir,"aparencia.ini");if(!File.Exists(path)||new FileInfo(path).Length>128)return;var v=File.ReadAllLines(path);int i,px;bool realce;
+   if((v.Length==3||v.Length==4)&&Int32.TryParse(v[0],out i)&&i>=0&&i<cores.Length&&Int32.TryParse(v[1],out px)&&px>=10&&px<=24&&Boolean.TryParse(v[2],out realce)){Definir(i,px,realce);Idioma.ingles=v.Length==4&&v[3]=="en";}
+  }catch(IOException){}catch(UnauthorizedAccessException){}
+ }
+ static Color Trocar(Color c,Color[] anterior){
+  int k=Array.IndexOf(anterior,c);return k<0?c:cores[tema][k];
+ }
+ static void Atualizar(Control c,Color[] anterior){
+  if(c.IsDisposed||c is AxHost)return;
+  var terminal=c as Shell;
+  if(terminal!=null){terminal.AplicarAparencia();return;}
+  var fundo=Trocar(c.BackColor,anterior);if(fundo!=c.BackColor)c.BackColor=fundo;
+  var texto=Trocar(c.ForeColor,anterior);if(texto!=c.ForeColor)c.ForeColor=texto;
+  var b=c as Button;if(b!=null)b.FlatAppearance.MouseOverBackColor=UI.Ativo;
+  if(c.HasChildren)foreach(Control child in c.Controls)Atualizar(child,anterior);
+  c.Invalidate();
+ }
+ internal static void Salvar(Control painel,string dir,int i,int px,bool realce,bool ingles){
+  Directory.CreateDirectory(dir);
+  string path=Path.Combine(dir,"aparencia.ini");
+  File.WriteAllLines(path,new[]{i.ToString(),px.ToString(),realce.ToString(),ingles?"en":"pt"});
+
+  var anterior=cores[tema];Definir(i,px,realce);Atualizar(painel,anterior);
+ }
+ internal static void Abrir(Form painel,string dir){
+  using(var f=new Preferencias(painel,dir))f.ShowDialog(painel);
+ }
+}
+class Preferencias:YumobaWindow {
+ int escolha=Aparencia.tema;
+ Button[] temas=new Button[Aparencia.nomes.Length];
+ NumericUpDown pixels;
+ CheckBox realce;
+ Panel previa;
+ void Selecionar(int indice){
+  escolha=indice;
+  for(int k=0;k<temas.Length;k++){
+   var b=temas[k];b.FlatAppearance.BorderSize=k==indice?2:1;
+   b.FlatAppearance.BorderColor=Aparencia.cores[k][k==indice?5:4];
+   b.Text=(k==indice?"✓  ":"")+Idioma.T(Aparencia.nomes[k]);
+  }
+  previa.Invalidate();
+ }
+ internal Preferencias(Form painel,string dir){
+  Text=Idioma.T("Personalizar");ClientSize=new Size(596,470);StartPosition=FormStartPosition.CenterParent;ShowInTaskbar=false;
+  UI.TextoEm(this,Idioma.T("Tema da interface"),22,14,270,24,true).TextAlign=ContentAlignment.MiddleLeft;
+  for(int k=0;k<temas.Length;k++){
+   int id=k;var c=Aparencia.cores[k];
+   var b=temas[k]=UI.Btn(this,"",22+k*140,46,132,49,()=>Selecionar(id));
+   b.Name="Tema"+k;b.BackColor=c[2];b.ForeColor=c[5];b.FlatAppearance.MouseOverBackColor=c[6];
+  }
+  UI.TextoEm(this,Idioma.T("Fonte do SSH (px)"),22,111,137,30,true).TextAlign=ContentAlignment.MiddleLeft;
+  pixels=UI.Por(this,new NumericUpDown{AccessibleName="Fonte do SSH em pixels",Minimum=10,Maximum=24,Value=Aparencia.tamanho,BackColor=UI.Campo,ForeColor=UI.Texto,Font=UI.Fonte(16)},162,113,70,28);
+  realce=UI.Check(this,Idioma.T("Destacar palavras e caminhos no SSH"),269,113,305,Aparencia.destacar);
+  previa=UI.Por(this,new Panel(),22,156,552,193);
+  previa.Paint+=delegate(object sender,PaintEventArgs e){
+   var g=e.Graphics;var c=Aparencia.cores[escolha];g.Clear(c[7]);
+   using(var barra=new SolidBrush(c[1]))g.FillRectangle(barra,0,0,552,34);
+   using(var linha=new SolidBrush(c[5]))g.FillRectangle(linha,0,32,150,2);
+   TextRenderer.DrawText(g,Idioma.T("SSH   /   Prévia"),Font,new Point(14,8),UI.Texto);
+   TextRenderer.DrawText(g,Idioma.T(Aparencia.nomes[escolha]),Font,new Point(448,8),c[5]);
+   using(var mono=UI.FonteMono((int)pixels.Value)){
+    string[] linhas={"dev@servidor:~ $ pwd","/home/dev/projetos","status: running","dev@servidor:~ $ _"};
+    var tons=new[]{Color.FromArgb(53,217,239),Color.FromArgb(101,173,255),Color.FromArgb(86,214,154),Color.FromArgb(53,217,239)};
+    for(int j=0;j<4;j++)TextRenderer.DrawText(g,linhas[j],mono,new Point(14,46+j*35),realce.Checked?tons[j]:UI.Texto);
+   }
+  };
+  pixels.ValueChanged+=delegate{previa.Invalidate();};realce.CheckedChanged+=delegate{previa.Invalidate();};
+  var en=UI.Check(this,"English menus and toolbar (preview) • Reinicie para mudar o idioma",22,364,550,Idioma.ingles);
+  UI.Btn(this,Idioma.T("Restaurar padrão"),22,418,155,34,()=>{en.Checked=false;pixels.Value=12;realce.Checked=true;Selecionar(0);});
+  CancelButton=UI.Btn(this,Idioma.T("Cancelar"),343,418,105,34,()=>{DialogResult=DialogResult.Cancel;});
+  AcceptButton=UI.Btn(this,Idioma.T("Aplicar"),458,418,116,34,()=>{Aparencia.Salvar(painel,dir,escolha,(int)pixels.Value,realce.Checked,en.Checked);DialogResult=DialogResult.OK;},true);
+  Selecionar(escolha);
+ }
+}
+
 static class UI {
  static readonly PrivateFontCollection fontesPrivadas=new PrivateFontCollection();
  static FontFamily fonteInter,fonteMono;
@@ -3262,13 +3972,13 @@ static class UI {
  public static Color Fundo=Color.FromArgb(22,29,39),Barra=Color.FromArgb(36,48,64),Area=Color.FromArgb(28,39,54),Campo=Color.FromArgb(24,26,30),Linha=Color.FromArgb(66,70,76),Texto=Color.FromArgb(238,240,243),Fraco=Color.FromArgb(172,181,193),Azul=Color.FromArgb(78,218,198),Verde=Color.FromArgb(122,216,153),Ouro=Color.FromArgb(249,191,94),Ativo=Color.FromArgb(25,90,95);
  public static Font Fonte(float size=13,bool bold=false){return new Font(fonteInter??FontFamily.GenericSansSerif,size,bold?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel);}
  public static Font FonteMono(float size=13,bool bold=false){return new Font(fonteMono??FontFamily.GenericMonospace,size,bold?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel);}
- public static void Tentar(Action a){try{a();}catch(Exception e){YumobaMessage.Show(e.Message,"Yumoba v6",MessageBoxButtons.OK,MessageBoxIcon.Information);}}
+ public static void Tentar(Action a){try{a();}catch(Exception e){RegistroLocal.Erro(e);YumobaMessage.Show(e.Message,"Yumoba v7",MessageBoxButtons.OK,MessageBoxIcon.Information);}}
  public static T Por<T>(Control p,T c,int x,int y,int w,int h) where T:Control{
  c.SetBounds(x,y,w,h);p.Controls.Add(c);return c;}
  public static Label TextoEm(Control p,string s,int x,int y,int w,int h,bool bold=false){
   return Por(p,new Label{Text=s,UseMnemonic=false,TextAlign=ContentAlignment.MiddleCenter,AutoEllipsis=true,BackColor=Color.Transparent,ForeColor=Texto,Font=Fonte(13,bold)},x,y,w,h);}
  public static Button Btn(Control p,string s,int x,int y,int w,int h,Action a,bool destaque=false){
-  var b=Por(p,new Button{Text=s,AutoEllipsis=true,ForeColor=Texto,BackColor=destaque?Color.FromArgb(10,109,105):Color.FromArgb(42,60,79),FlatStyle=FlatStyle.Flat,Cursor=Cursors.Hand,Font=Fonte(13,destaque),UseVisualStyleBackColor=false},x,y,w,h);
+  var b=Por(p,new Button{Text=s,AutoEllipsis=true,ForeColor=Texto,BackColor=destaque?Aparencia.Botao:Color.FromArgb(42,60,79),FlatStyle=FlatStyle.Flat,Cursor=Cursors.Hand,Font=Fonte(13,destaque),UseVisualStyleBackColor=false},x,y,w,h);
  b.FlatAppearance.BorderSize=0;b.FlatAppearance.MouseOverBackColor=Ativo;b.Click+=delegate{Tentar(a);};return b;}
  public static TextBox CampoEm(Control p,string id,int x,int y,int w,string val=""){
  var box=Por(p,new TextBox{BorderStyle=BorderStyle.FixedSingle,BackColor=Campo,ForeColor=Texto,Font=Fonte(16),Text=val??"",Name=id,AccessibleName=id},x,y,w,29);return box;}
@@ -3381,7 +4091,7 @@ static class UI {
   return img;
  }
  public static Button Ferramenta(Control p,string nome,int x,int y,int w,int h,Action a){
-  var b=Btn(p,nome,x,y,w,h,a);b.BackColor=Barra;b.Image=Icone(nome,23);b.TextImageRelation=TextImageRelation.ImageAboveText;b.Font=Fonte(11);b.Margin=Padding.Empty;
+  var b=Btn(p,Idioma.T(nome),x,y,w,h,a);b.BackColor=Barra;b.Image=Icone(nome,23);b.TextImageRelation=TextImageRelation.ImageAboveText;b.Font=Fonte(11);b.Margin=Padding.Empty;
  b.Disposed+=delegate{b.Image.Dispose();};return b;}
  public static void Limpar(Control p){while(p.Controls.Count>0)p.Controls[0].Dispose();}
  public static void Marca(Graphics g,int x,int y,float escala){
@@ -3435,7 +4145,7 @@ class Editor:YumobaWindow {
  var p=atual??new Perfil{Tipo=padrao};
  perfilOriginal=p.Tipo;
  preservada=!copia&&!String.IsNullOrEmpty(p.Segredo);
- Text=(atual==null?"Nova sessão":copia?"Duplicar sessão":"Editar sessão")+"   •   Yumoba v6.13.9";
+ Text=(atual==null?"Nova sessão":copia?"Duplicar sessão":"Editar sessão")+"   •   Yumoba v7.0.0";
  BackColor=UI.Fundo;ForeColor=UI.Texto;Font=UI.Fonte();AutoScaleMode=AutoScaleMode.None;
  StartPosition=FormStartPosition.CenterParent;ShowInTaskbar=false;MinimizeBox=false;MinimumSize=new Size(580,390);
  var wa=Screen.FromPoint(Cursor.Position).WorkingArea;
@@ -3495,17 +4205,6 @@ class Editor:YumobaWindow {
  if(regras.Rows.Count==0)regras.Rows.Add();
  UI.TextoEm(rede,"Digite direto na tabela. Exemplo   15432  →  db.interno  →  5432.  Linhas vazias são ignoradas.",16,191,734,40).ForeColor=UI.Fraco;
 
- var ss=Pagina("Senhasegura");
- UI.TextoEm(ss,"Mantenha o endereço do cofre no campo Servidor acima. Para trocar de máquina, edite apenas o destino.",15,4,739,37).ForeColor=UI.Fraco;
- loginCofre=TextoComRotulo(ss,"Usuário do cofre","LoginCofre",16,46,346,"");
- dominioFinal=TextoComRotulo(ss,"Domínio do destino (opcional)","DominioFinal",374,46,374,"");
- contaFinal=TextoComRotulo(ss,"Conta no destino","ContaFinal",16,103,346,"");
- maquinaFinal=TextoComRotulo(ss,"IP ou nome do destino","MaquinaFinal",374,103,374,"");
- resumoSS=UI.TextoEm(ss,"",16,162,732,40,true);resumoSS.ForeColor=UI.Azul;
- UI.Btn(ss,"Usar modelo do MobaXterm…",16,205,245,30,ModelosRdp);
- UI.Btn(ss,"Voltar ao RDP simples",274,205,210,30,LimparModelo);
- usuario.TextChanged+=delegate{LerExpressao();};
- foreach(var campo in new[]{loginCofre,dominioFinal,contaFinal,maquinaFinal})campo.TextChanged+=delegate{ComporExpressao();};
  var desk=Pagina("Tela e dispositivos");
  ajustar=UI.Check(desk,"Ajustar a imagem à janela",16,11,344,!p.TamanhoFixo);
  reconectar=UI.Check(desk,"Reconectar automaticamente",376,11,359,p.Reconectar);
@@ -3605,6 +4304,10 @@ class Editor:YumobaWindow {
  caption.Text=ext?"Arquivo ou atalho":tun?"Servidor SSH para o túnel "+id:"Configurações básicas de "+id;
  foreach(var b in protocolos){b.BackColor=b.Text==id?UI.Ativo:UI.Barra;b.Visible=novoGateway!=null||b.Text=="SSH";}
  foreach(var key in new[]{"Host","Porta","Usuario"})Visivel(bloco,key,!ext);
+ foreach(Control campo in bloco.Controls){
+  if((string)campo.Tag=="Host")campo.Width=rdp?218:351;
+  if((string)campo.Tag=="Usuario"){campo.Left=rdp?246:380;campo.Width=rdp?390:256;}
+ }
  Visivel(bloco,"Arquivo",ext);Visivel(bloco,"arquivo",ext);
  porta.Text=portas.ContainsKey(id)?portas[id]:rdp?"3389":"22";
  var auth=paginas["Autenticação"];foreach(var lab in auth.Controls.OfType<Label>())if((string)lab.Tag=="Senha")lab.Text=rdp?"Senha":"Senha ou frase secreta da chave";
@@ -3612,7 +4315,7 @@ class Editor:YumobaWindow {
  Visivel(auth,"Chave",!rdp);Visivel(auth,"chave",!rdp);
  foreach(Control c in auth.Controls)if((string)c.Tag=="Chave"||(string)c.Tag=="chave")c.Top=(ssh||rdp?115:14)+(c is Label?0:22);
  nota.Top=rdp?114:ssh?178:84;
- nota.Text=rdp?@"Para o cofre use a aba Senhasegura ou cole a expressão completa em Usuário. RDP comum também aceita DOMÍNIO\usuário.":ssh?"Para usar uma chave, escolha o arquivo acima. Nesse caso a senha é a frase secreta da chave.":"Este cliente usa o OpenSSH do Windows. Se precisar de senha, ele vai solicitá-la ao abrir a conexão.";
+ nota.Text=rdp?@"Para acessar o cofre, informe o IP em Servidor e cole a string completa em Usuário. Digite o código de autenticação somente quando o cofre solicitar.":ssh?"Para usar uma chave, escolha o arquivo acima. Nesse caso a senha é a frase secreta da chave.":"Este cliente usa o OpenSSH do Windows. Se precisar de senha, ele vai solicitá-la ao abrir a conexão.";
  var ep=paginas["Encaminhamento"];
  Visivel(ep,"Destino",id!="SOCKS5");Visivel(ep,"Saida",id!="SOCKS5");
  ep.Controls["Dica"].Text=id=="SOCKS5"?"Configure o aplicativo para usar o proxy SOCKS5 em 127.0.0.1 na porta escolhida.":id=="Remoto"?"A porta no servidor SSH encaminha para o destino visto por este computador.":"A porta neste computador encaminha para o destino visto pelo servidor SSH.";
@@ -3622,75 +4325,10 @@ class Editor:YumobaWindow {
  nomes.Add(ext?"Aplicativo externo":"Autenticação");
  if((ssh||rdp)&&novoGateway!=null)nomes.Add("Rede e gateway");
  if(ssh&&novoGateway!=null)nomes.Add("Túneis");
- if(ssh)nomes.Add("Terminal");if(rdp){nomes.Insert(1,"Senhasegura");nomes.Insert(2,"Tela e dispositivos");LerExpressao();}
+ if(ssh)nomes.Add("Terminal");if(rdp)nomes.Insert(1,"Tela e dispositivos");
  int xx=0;foreach(var s in nomes){var titulo=s;int w=s.Length>13?166:139;
  var b=UI.Btn(abas,s,xx,0,w,34,()=>Exibir(titulo));xx+=w+2;botoes.Add(b);}
  Exibir(nomes[0]);AtualizarSenha();if(aviso!=null)aviso.Text="";
- }
-
- internal TextBox loginCofre,dominioFinal,contaFinal,maquinaFinal;
- Label resumoSS;
- bool sincronizando,modeloCompleto=true;
- static readonly Regex expressao=new Regex(@"^(?<u>[^\[\]\r\n]+)\[(?:(?<dom>[^\\\[\]\r\n]+)\\)?(?<conta>[^\\\[\]\r\n]+)@(?<host>[^@\[\]\\\s]+)\]$");
- void LerExpressao(){
- if(sincronizando||Tipo!="RDP")return;
- sincronizando=true;
- try{
- var m=expressao.Match(usuario.Text.Trim());
- loginCofre.Text=m.Groups["u"].Value;dominioFinal.Text=m.Groups["dom"].Value;
- contaFinal.Text=m.Groups["conta"].Value;maquinaFinal.Text=m.Groups["host"].Value;
- modeloCompleto=m.Success||!usuario.Text.Contains("[");
- resumoSS.Text=m.Success?m.Value:"Formato do usuário   login[domínio\\conta@destino]";
- }finally{sincronizando=false;}
- }
- void ComporExpressao(){
- if(sincronizando||Tipo!="RDP")return;
- sincronizando=true;
- try{
- var u=loginCofre.Text.Trim();var dom=dominioFinal.Text.Trim();var c=contaFinal.Text.Trim();var h=maquinaFinal.Text.Trim();
- if(u+dom+c+h==""){modeloCompleto=true;usuario.Clear();resumoSS.Text="RDP simples. Preencha o usuário no campo superior.";return;}
- string linha=u+"["+(dom.Length>0?dom+"\\":"")+c+"@"+h+"]";
- modeloCompleto=expressao.IsMatch(linha)&&c!=""&&u!=""&&h!="";
- usuario.Text=linha;
- resumoSS.Text=modeloCompleto?linha:"Preencha o usuário do cofre, a conta e o destino.";
- }finally{sincronizando=false;}
- }
- void LimparModelo(){
- if(!usuario.Text.Contains("[")&&modeloCompleto)return;
- usuario.Text=loginCofre.Text;LerExpressao();usuario.Focus();
- }
- internal static List<Perfil> LerModelosRdp(string path){
- var saida=new List<Perfil>();bool sessao=false;
- foreach(string linha in Importacao.Linhas(path,Encoding.Default)){
- if(linha.StartsWith("[")){sessao=Regex.IsMatch(linha,@"^\[Bookmarks\d*\]$");continue;}
- if(!sessao)continue;
- var m=Regex.Match(linha,@"^([^=]+)=#[^#]*#4%([^%#]+)%(\d+)%([^%#]*)(?:%|#|$)");
- if(!m.Success||!expressao.IsMatch(m.Groups[4].Value))continue;
- var perfil=new Perfil{Tipo="RDP",Nome=m.Groups[1].Value,Host=m.Groups[2].Value,Porta=m.Groups[3].Value,Usuario=m.Groups[4].Value}; Importacao.ConferirEntrada(perfil,saida.Count);perfil.Validar();saida.Add(perfil);
- }
- return saida;
- }
- void ModelosRdp(){
- using(var buscar=new OpenFileDialog{FileName="MobaXterm.ini",Filter="Configuração MobaXterm (*.ini)|*.ini",Title="Escolha o arquivo de sessões do MobaXterm",CheckFileExists=true}){
- if(buscar.ShowDialog(this)!=DialogResult.OK)return;
- var itens=LerModelosRdp(buscar.FileName);
- if(itens.Count==0)throw new Exception("Nenhum perfil RDP do Senhasegura encontrado neste arquivo.");
- using(var d=new YumobaWindow{Text="Escolher modelo RDP",StartPosition=FormStartPosition.CenterParent,ClientSize=new Size(555,190),BackColor=UI.Fundo,ForeColor=UI.Texto,Font=UI.Fonte(),MinimizeBox=false,MaximizeBox=false,}){
- UI.TextoEm(d,"Escolha a sessão que deseja usar como modelo.",16,8,520,29,true);
- var cb=UI.Por(d,new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,FlatStyle=FlatStyle.Flat,BackColor=UI.Campo,ForeColor=UI.Texto},16,43,518,32);
- foreach(var p in itens)cb.Items.Add(p.Nome+"   •   "+expressao.Match(p.Usuario).Groups["host"].Value);
- cb.SelectedIndex=0;
- UI.TextoEm(d,"O servidor, a porta e o usuário serão preenchidos. Nenhuma senha será importada. A conexão não será iniciada.",16,77,520,54);
- d.CancelButton=UI.Btn(d,"Cancelar",280,140,110,34,()=>d.DialogResult=DialogResult.Cancel);
- d.AcceptButton=UI.Btn(d,"Usar modelo",400,140,134,34,()=>d.DialogResult=DialogResult.OK,true);
- if(d.ShowDialog(this)!=DialogResult.OK)return;
- var q=itens[cb.SelectedIndex];
- if(nome.TextLength==0)nome.Text=q.Nome;
- host.Text=q.Host;porta.Text=q.Porta;usuario.Text=q.Usuario;
- via.SelectedIndex=0;senha.Clear();lembrar.Checked=false;
- LerExpressao();maquinaFinal.Focus();maquinaFinal.SelectAll();
- }
- }
  }
 
  void Normalizar(){
@@ -3703,8 +4341,8 @@ class Editor:YumobaWindow {
  }
  internal Perfil Montar(bool conectar){
  Normalizar();regras.EndEdit();
- if(Tipo=="RDP"&&(!modeloCompleto||Regex.IsMatch(usuario.Text,@"\]\d+\s*$"))){
- Exibir("Senhasegura");throw new Exception("Complete os campos do cofre. Informe o token somente no prompt de autenticação.");
+ if(Tipo=="RDP"&&Regex.IsMatch(usuario.Text,@"\]\d+\s*$")){
+ usuario.Focus();throw new Exception("Retire o código do campo Usuário. Digite-o somente na tela de autenticação do cofre.");
  }
  var p=new Perfil{Tipo=Tipo,Nome=nome.Text.Trim(),Grupo=Grupos.Nome(grupo.Text,perfis)};
  if(original!=null&&!duplicar){p.Id=original.Id;p.Saltos=original.Saltos.ToList();}

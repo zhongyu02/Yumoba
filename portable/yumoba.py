@@ -1,3 +1,4 @@
+import diagnostics
 import subprocess
 import ctypes
 import ctypes.util
@@ -79,6 +80,11 @@ def group_name(value):
     return "Windows" if name.casefold() == "windows" else name
 
 
+def tr(pt, en):
+    lang = os.environ.get("YUMOBA_LANG") or os.environ.get("LC_ALL") or os.environ.get("LANG", "pt")
+    return en if lang.lower().startswith("en") else pt
+
+
 class App:
     def __init__(self, root, vault):
         self.root, self.vault = root, vault
@@ -114,10 +120,10 @@ class App:
             target.bind("<B1-Motion>",self.drag_window)
         self.top = ttk.Frame(root)
         self.top.pack(fill="x")
-        actions=[("+ Nova","plus-circle",lambda: self.edit(None)), ("Editar","pencil",lambda: self.edit(self.index())),
-                 ("Grupos","folder-fill",self.groups), ("Excluir","trash3",self.delete),
-                 ("Conectar","box-arrow-in-right",self.connect), ("Fechar aba","x-lg",self.close_tab),
-                 ("Tela cheia","arrows-fullscreen",self.toggle)]
+        actions=[(tr("+ Nova", "+ New"),"plus-circle",lambda: self.edit(None)), (tr("Editar", "Edit"),"pencil",lambda: self.edit(self.index())),
+                 (tr("Grupos", "Groups"),"folder-fill",self.groups), (tr("Excluir", "Delete"),"trash3",self.delete),
+                 (tr("Conectar", "Connect"),"box-arrow-in-right",self.connect), (tr("Fechar aba", "Close tab"),"x-lg",self.close_tab),
+                 (tr("Tela cheia", "Full screen"),"arrows-fullscreen",self.toggle)]
         self.toolbar_images=[]
         for label,icon,fn in actions:
             image=self.load_icon(icon)
@@ -126,13 +132,14 @@ class App:
         self.side = ttk.Frame(root)
         self.side.pack(side="left", fill="y")
         self.query = tk.StringVar()
-        ttk.Label(self.side, text="BUSCAR SESSÕES", foreground=GREEN).pack(anchor="w")
+        ttk.Label(self.side, text=tr("BUSCAR SESSÕES", "SEARCH SESSIONS"), foreground=GREEN).pack(anchor="w")
         ttk.Entry(self.side, textvariable=self.query).pack(fill="x", pady=4)
         self.query.trace_add("write", lambda *_: self.refresh())
         self.tree = ttk.Treeview(self.side, show="tree", selectmode="browse")
         self.tree.column("#0", width=230)
         self.session_icons = self.make_session_icons()
         ttk.Button(self.side, text="Copiar e colar • RDP", command=self.clipboard_rdp).pack(side="bottom", fill="x")
+        ttk.Button(self.side, text=tr("Central de logs","Log viewer"),command=lambda:diagnostics.viewer(root)).pack(side="bottom",fill="x")
         self.tree.pack(fill="both", expand=True)
         self.tree.bind("<Double-1>", lambda e: self.connect())
         self.tree.bind("<Return>", lambda e: self.connect())
@@ -143,12 +150,12 @@ class App:
         self.book.pack(fill="both", expand=True)
         self.book.bind("<<NotebookTabChanged>>", self.activate_tab)
         self.home = ttk.Frame(self.book)
-        self.book.add(self.home, text="Início")
-        ttk.Label(self.home, text="Suas conexões", font=("Open Sans", 22, "bold"),
+        self.book.add(self.home, text=tr("Início", "Home"))
+        ttk.Label(self.home, text=tr("Suas conexões", "Your connections"), font=("Open Sans", 22, "bold"),
                   foreground=GREEN).pack(pady=(95, 15))
-        ttk.Label(self.home, text="Abra uma sessão com dois cliques ou crie uma nova.\n\n"
-                  "SSH, SFTP e túneis em abas   •   RDP em janela própria", justify="center").pack()
-        ttk.Button(self.home, text="+  Nova sessão", command=lambda: self.edit(None)).pack(pady=24)
+        ttk.Label(self.home, text=tr("Abra uma sessão com dois cliques ou crie uma nova.\n\n"
+                  "SSH, SFTP e túneis em abas   •   RDP em janela própria", "Double-click a session or create one.\n\nSSH, SFTP and tunnels in tabs   •   RDP in a separate window"), justify="center").pack()
+        ttk.Button(self.home, text=tr("+  Nova sessão", "+  New session"), command=lambda: self.edit(None)).pack(pady=24)
         self.full = False
         root.bind("<F11>", self.toggle)
         root.protocol("WM_DELETE_WINDOW", self.quit)
@@ -482,7 +489,34 @@ class App:
                 ui.showerror("SSH", str(exc), parent=tab)
             return True
 
+        def finish_action(key):
+            if not tab.winfo_exists() or not tab.levels or tab.levels[-1][0] != frame or terminal.fd is not None:
+                return
+            if key == "q":
+                if len(tab.levels)>1:
+                    back()
+                else:
+                    tab.destroy()
+                    self.update_session_icons()
+                return
+            if key != "r":
+                return
+            event("ssh_retry",host=item["host"])
+            previous = tab.levels.pop()
+            try:
+                replacement = self.layer(tab, item, list(args))
+            except (ValueError, OSError, ImportError, tk.TclError) as exc:
+                tab.levels.append(previous)
+                ui.showerror("SSH", str(exc), parent=tab)
+                terminal.focus_set()
+                return
+            frame.destroy()
+            replacement.focus_set()
+
         if item["type"] == "SSH":
+            terminal.finish_action = finish_action
+            terminal.log_host = item["host"]
+            event("ssh_open",host=item["host"])
             terminal.jump = jump
             terminal.bind("<Control-Shift-J>", lambda e: "break" if jump() else None)
             terminal.menu.add_command(label="SSH via este servidor", command=jump)
@@ -516,7 +550,8 @@ class App:
                     proc.stdin.close()
                 except BrokenPipeError:
                     pass
-                self.watch(proc)
+                event("rdp_open",host=item["host"])
+                self.watch(proc,item["host"])
                 return
             tab = tk.Frame(self.book, bg=BG)
             tab.session_key = self.session_key(item)
@@ -532,13 +567,16 @@ class App:
         except (OSError, ValueError, ImportError) as exc:
             ui.showerror("Conexão", str(exc))
 
-    def watch(self, proc):
+    def watch(self, proc, host):
         code = proc.poll()
         if code is None:
-            self.root.after(750, self.watch, proc)
+            self.root.after(750, self.watch, proc, host)
         elif code:
-            event("rdp_error")
+            event("rdp_error",host=host)
             ui.showerror("RDP", f"FreeRDP encerrou com código {code}. Confira certificado e autenticação.")
+
+        else:
+            event("rdp_closed",host=host)
 
     def toggle(self, event=None):
         if not self.full:
@@ -598,9 +636,16 @@ def main():
         except (ValueError, OSError) as exc:
             ui.showerror("Perfis", str(exc))
     del password
-    App(root, vault)
-    root.deiconify()
-    root.mainloop()
+    diagnostics.watch(root)
+    try:
+        App(root, vault)
+        root.deiconify()
+        root.mainloop()
+    except Exception:
+        event("exception")
+        raise
+    finally:
+        event("stop")
 
 
 if __name__ == "__main__":

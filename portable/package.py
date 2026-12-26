@@ -15,7 +15,7 @@ VERSION = re.search(r'^VERSION = "([0-9.]+)"$', (BASE/"core.py").read_text(encod
 OUT = BASE / "dist"
 OUT.mkdir(exist_ok=True)
 FILES = {name: (BASE/name).read_bytes() for name in
-         ("core.py", "monitor.py", "sftp_browser.py", "terminal.py", "yumoba.py", "yumoba_ui.py",
+         ("core.py", "diagnostics.py", "monitor.py", "sftp_browser.py", "terminal.py", "yumoba.py", "yumoba_ui.py",
           "requirements.txt", "README.md")}
 FILES.update({"Assets/"+p.name:p.read_bytes() for p in ASSET_BASE.iterdir() if p.is_file() and
               (re.fullmatch(r"Icon-[a-z0-9-]+\.png",p.name) or p.name in {

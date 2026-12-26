@@ -12,6 +12,14 @@ EXAMPLE = dict(type="SSH", name="Exemplo", user="qa", host="host.invalid", port=
                listen="32001", target="target.invalid", to="80")
 
 
+def clear_logs(folder):
+    logs=folder/"logs"
+    if logs.exists():
+        for p in logs.glob("*.log"):
+            p.unlink()
+        logs.rmdir()
+
+
 class Tests(unittest.TestCase):
     def test_jump_without_echo(self):
         from types import SimpleNamespace
@@ -82,7 +90,7 @@ class Tests(unittest.TestCase):
             folder = Path.cwd() / os.urandom(12).hex()
             folder.mkdir(mode=0o750)
             cleanup.callback(folder.rmdir)
-            cleanup.callback((folder/"events.log").unlink, missing_ok=True)
+            cleanup.callback(clear_logs,folder)
             for ext in ('bak','ymp','lock'):
                 cleanup.callback((folder/('qa.'+ext)).unlink, missing_ok=True)
             f = Path(folder)/"qa.ymp"
@@ -123,17 +131,22 @@ class Tests(unittest.TestCase):
         folder = Path.cwd() / os.urandom(12).hex()
         folder.mkdir(mode=0o750)
         self.addCleanup(folder.rmdir)
-        log = folder / "events.log"
-        self.addCleanup(log.unlink, missing_ok=True)
-        self.addCleanup((folder / "events.log.1").unlink, missing_ok=True)
-        event("host.invalid", folder)
-        self.assertFalse(log.exists())
-        event("profiles_saved", folder)
-        self.assertNotIn("host.invalid", log.read_text())
-        log.write_bytes(b"x"*131072)
-        event("rdp_error", folder)
-        self.assertTrue((folder / "events.log.1").exists())
-        self.assertIn("rdp_error", log.read_text())
+        self.addCleanup(clear_logs,folder)
+        event("host.invalid",folder)
+        logs=folder/"logs"
+        self.assertFalse(logs.exists())
+        event("profiles_saved",folder)
+        log=next(logs.glob("Sistema-*.log"))
+        self.assertNotIn("host.invalid",log.read_text())
+        with log.open("ab") as f:
+            f.truncate(30*1024*1024)
+        event("profiles_saved",folder)
+        self.assertEqual(log.stat().st_size,31457280)
+        self.assertEqual(len(list(logs.glob("Sistema-*.log"))),2)
+        event("rdp_error",folder,"user:password@host")
+        data=next(logs.glob("RDP-*.log")).read_text()
+        self.assertIn("rdp_error",data)
+        self.assertNotIn("password",data)
 
     def test_form(self):
         import tkinter as tk

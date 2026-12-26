@@ -1,0 +1,17 @@
+Microsoft.Identity.Client.dll
+Microsoft.Identity.Client.Broker.dll
+Microsoft.Identity.Client.NativeInterop.dll
+Microsoft.IdentityModel.Abstractions.dll
+msalruntime.dll
+Microsoft.Bcl.AsyncInterfaces.dll
+System.Buffers.dll
+System.ComponentModel.Annotations.dll
+System.Memory.dll
+System.Numerics.Vectors.dll
+System.Runtime.CompilerServices.Unsafe.dll
+System.Text.Encodings.Web.dll
+System.Text.Json.dll
+System.Threading.Tasks.Extensions.dll
+System.Diagnostics.DiagnosticSource.dll
+System.Formats.Asn1.dll
+System.ValueTuple.dll

@@ -4,12 +4,13 @@ try {
     $arquivos = @(git ls-files --cached)
     if ($LASTEXITCODE -or !$arquivos.Count) { throw 'Índice Git indisponível ou vazio.' }
     $permitidos = @('.gitignore','Yumoba-v6.cs','Yumoba-v6.exe','Yumoba.ico','README.md','SECURITY.md','RdpClipboardQA.cs','SftpQA.cs','build-v6.ps1','verificar-git.ps1','DEPENDENCIAS.md','REVISAO.md','ARQUITETURA.md','.github/workflows/native.yml','portable/core.py','portable/yumoba_ui.py','Instaladores/SHA256SUMS.txt','portable/monitor.py','portable/sftp_browser.py','portable/test_sftp.py','portable/test_monitor.py','portable/terminal.py','portable/yumoba.py','portable/package.py','portable/test_portable.py','portable/requirements.txt','portable/README.md','VERSION','RELEASE.md','preparar-release.ps1')
+    $permitidos += @('LogsQA.cs','InatividadeQA.cs','AparenciaQA.cs','TelaQA.cs','FluxoQA.cs','SegurancaQA.cs','portable/test_closed.py','portable/diagnostics.py','build-entra.ps1','runtime-files.txt')
     $assetsPermitidos = @('Bootstrap-Icons-LICENSE.txt','Yumoba-logo.icns','OpenSans-Regular.ttf','OpenSans-Bold.ttf','OpenSans-OFL.txt','JetBrainsMono.ttf','JetBrainsMono-OFL.txt','Tux-attribution.txt','Yumoba.ico','Yumoba-logo.png')
     $assets = @(Get-ChildItem -LiteralPath 'Assets' -File | ForEach-Object { $_.Name })
     if ($assets | Where-Object { $_ -notlike 'Icon-*.png' -and $_ -notin $assetsPermitidos }) { throw 'Arquivo de recurso não previsto.' }
     $permitidos += @($assets | ForEach-Object { 'Assets/' + $_ })
     $versao=(Get-Content -LiteralPath VERSION -Raw).Trim()
-    if ($versao -notmatch '^6\.\d+\.\d+$') {throw 'Versão inválida.'}
+    if ($versao -notmatch '^7\.\d+\.\d+$') {throw 'Versão inválida.'}
     $pacotes = @{}
     $nomes = @("Yumoba-$versao-Windows-x64.zip","Yumoba-$versao-macOS.zip","yumoba_$($versao)_all.deb")
     foreach ($linha in Get-Content -LiteralPath Instaladores/SHA256SUMS.txt) {

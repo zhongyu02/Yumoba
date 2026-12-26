@@ -1,17 +1,18 @@
-# Yumoba 6.13.9
+﻿# Yumoba 7.0.0
 
 ## Windows
 
-O F11 ocupa o monitor inteiro e restaura a janela anterior. O terminal agrupa a saída SSH e volta a acompanhar novas linhas quando você retorna ao fim do histórico. A barra de abas reutiliza os ícones.
-
-- Use **Ocultar** ao lado do botão **+** no topo de Sessões. Use **Sessões** à esquerda de Início ou **Ctrl+B** para reabrir a lista sem sair da aba SSH ou RDP.
-- O controle RDP agora recebe uma fonte em pontos. O editor de sessões reserva espaço para o título e para os botões.
-- A atualização mantém os perfis e grupos em `%LOCALAPPDATA%\Yumoba\v6`. A instalação não distribui bases privadas. Faça backup antes de atualizar.
+- Acesse Exibir → Personalizar para escolher entre quatro temas e ajustar o tamanho e o destaque do texto SSH. A tradução inglesa dos menus e da barra é parcial.
+- Após o encerramento de uma sessão SSH, use R para reconectar, Q para sair ou retornar ao servidor anterior e S para salvar a saída. O cliente Windows encerra sessões inativas após 30 minutos.
+- Ferramentas → Central de logs permite filtrar e exportar registros sem endereços. O modo debug vale para a execução atual. O login Microsoft é opcional e depende da configuração da organização.
+- Extraia o ZIP completo. Mantenha o executável, as bibliotecas, a configuração e Assets juntos. A pasta de perfis permanece em %LOCALAPPDATA%\Yumoba\v6.
 
 ## Linux e macOS
 
-Esta versão mantém a interface portátil da 6.13.8. O cliente portátil restaura as barras ao sair da tela cheia. O pacote inclui apenas os recursos de distribuição.
+A barra lateral dá acesso aos logs. As teclas R e Q funcionam após o encerramento SSH. A navegação inicial oferece tradução parcial em inglês. Os perfis continuam no diretório v6. O pacote yumoba7 substitui yumoba6 no Debian.
 
-## Validação
+## Privacidade e validação
 
-Os testes locais no Windows cobriram a tela cheia, a rolagem SSH, a área de transferência e o painel SFTP. A autenticação em servidores reais e a execução nativa no Linux e macOS ainda precisam de validação. Os pacotes não têm assinatura de fornecedor. Compare os hashes com uma referência confiável antes de instalar.
+A subpasta logs da base de perfis armazena eventos e endereços locais em arquivos de até 30 MiB. A limpeza remove logs gerenciados sem escrita há mais de 30 dias. Revise as exportações antes de compartilhá-las.
+
+Pacotes sem assinatura de fornecedor. Confira SHA256SUMS.txt. Os testes de interface e de fluxo simulam conexões. A execução nativa no Linux e macOS e a validação em servidores reais ainda estão pendentes.

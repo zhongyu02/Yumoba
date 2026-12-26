@@ -18,12 +18,12 @@ A versão é uma prévia local. Os pacotes de teste não têm assinatura do forn
 | Importação Windows | Leitores de favoritos e modelos RDP usam o mesmo limite de 32 MiB, 16.384 caracteres por linha, 512 por campo verificado e até 5.000 itens aceitos. Rejeitam NUL e controles nos campos verificados. | O filtro não atesta que o destino é legítimo. Revise cada perfil. |
 | SSH | Chave alterada é bloqueada no cliente integrado. Os comandos externos do OpenSSH solicitam verificação de chave. Há opção de desligar métricas por perfil. | Os canais, algoritmos e destinos efetivos dependem também da política do servidor e do cliente instalado. |
 | Dados | No Windows o repositório usa DPAPI CurrentUser, com senha mestra adicional opcional. O portátil usa scrypt e AES-GCM. A base portátil é limitada a 32 MiB. A abertura rejeita links simbólicos da base e do arquivo de trava. | Dados desbloqueados podem existir na memória. A proteção não isola programas executados pela mesma conta. |
-| Eventos | Apenas códigos fixos e horário UTC. Um arquivo atual e uma cópia anterior, com rotação por volta de 128 KiB. | Cobertura parcial. Não substitui logs do servidor, SIEM ou monitoramento de incidentes. |
+| Eventos | Data UTC, endereço do servidor, categoria, nível, códigos e métricas locais. | 30 MiB por arquivo e retenção de 30 dias. |
 
 ### O que é registrado
 
-- Windows — eventos.log e eventos.log.1 na pasta de perfis. Eventos de divergência da chave SSH, gravação de perfis, indisponibilidade de métricas e resultado da verificação de assinatura ou aplicação remota.
-- Linux e macOS — events.log e events.log.1 na pasta de perfis. Gravação, falha de desbloqueio por autenticação, falha do cliente RDP e indisponibilidade de métricas.
+
+
 - A aplicação não envia esses arquivos automaticamente. Não registre conteúdo de terminal, clipboard, credenciais, nomes de perfil, endereços ou comandos completos em relatórios de suporte.
 
 ## Procedimento de publicação para mantenedores
@@ -75,7 +75,7 @@ Só prossiga após o resultado Accepted. Se houver recusa, leia o relatório e c
 xcrun stapler staple Yumoba.app
 xcrun stapler validate Yumoba.app
 spctl --assess --type execute --verbose Yumoba.app
-ditto -c -k --keepParent Yumoba.app Yumoba-6.13.9-macOS.zip
+ditto -c -k --keepParent Yumoba.app Yumoba-7.0.0-macOS.zip
 ```
 
 Consulte o [guia de notarização da Apple](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution). Distribua somente o ZIP final.
@@ -102,3 +102,7 @@ Se o repositório oferecer comunicação privada de segurança, use essa opção
 ## Operações SFTP
 
 O navegador usa o usuário da conexão SSH. Conceda apenas permissões necessárias no servidor. Desative o navegador no perfil quando não for permitido usar o subsistema. Confira o servidor e o caminho antes de enviar ou renomear. Em diretórios compartilhados, controles de concorrência e semântica de renomeação dependem do servidor. Não use nomes já existentes. Se o canal for fechado abruptamente, verifique arquivos .part antes de tentar novamente. Não execute automaticamente arquivos baixados. Os testes locais não substituem a homologação do servidor real.
+
+## Central de logs
+
+A pasta logs da base local pode identificar servidores. Compartilhe apenas exportações revisadas e sem endereços. Arquivos antigos eventos.log e events.log permanecem fora da rotação.

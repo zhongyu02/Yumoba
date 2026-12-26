@@ -2,11 +2,15 @@
 
 O Yumoba reúne conexões SSH, SFTP e RDP para quem administra servidores a partir do Windows, Linux ou macOS. Você pode organizar os destinos em perfis, abrir terminais em abas, transferir arquivos pelo painel SFTP e acompanhar o uso de recursos de cada servidor Linux enquanto trabalha. Ícones por protocolo e por tipo de arquivo facilitam reconhecer conexões abertas, pastas, scripts, imagens e pacotes.
 
-**Versão 6.13.9.** O pacote Windows inclui o cliente nativo Yumoba v6. Os pacotes Linux e macOS incluem o cliente portátil. Os executáveis são compilados localmente e não têm assinatura de fornecedor.
+**Versão 7.0.0.** O pacote Windows inclui o cliente nativo Yumoba v7. Os pacotes Linux e macOS incluem o cliente portátil. Os executáveis são compilados localmente e não têm assinatura de fornecedor.
 
 [Escolher o pacote](#escolher-o-pacote) · [Instalar](#instalar) · [Primeira conexão](#primeira-conexão-ssh) · [Arquivos SFTP](#arquivos-sftp) · [Privacidade](#privacidade-e-backup) · [Resolver problemas](#resolver-problemas)
 
 **Instalação** · [Windows](#windows-x64) · [Linux](#linux-com-pacotes-debian) · [macOS](#macos) · [Primeira conexão](#primeira-conexão-ssh)
+
+## Novidades da versão 7.0
+
+No Windows, use **Exibir → Personalizar** para selecionar um dos quatro temas, o tamanho da fonte e o destaque SSH. O inglês é parcial. Após o encerramento SSH, **R** reconecta e **Q** fecha a aba ou retorna ao servidor anterior. A versão Windows encerra sessões SSH inativas após 30 minutos. Mantenha o executável, o arquivo de configuração, as DLLs e a pasta Assets juntos.
 
 ## SSH em cadeia
 
@@ -20,20 +24,20 @@ No Linux e no macOS, o cliente usa OpenSSH com ProxyJump. A sincronização de d
 
 Para baixar, clique no nome do pacote na tabela. No GitHub, escolha **Download raw file** na página do arquivo. Se você já tem uma cópia do repositório, abra a pasta `Instaladores`.
 
-| Sistema | Arquivo da versão 6.13.9 | O que abrir |
+| Sistema | Arquivo da versão 7.0.0 | O que abrir |
 |---|---|---|
-| Windows x64 | [Yumoba-6.13.9-Windows-x64.zip](Instaladores/Yumoba-6.13.9-Windows-x64.zip) | Extraia a pasta inteira e execute `Yumoba-v6.exe` |
-| Debian ou Ubuntu compatível | [yumoba_6.13.9_all.deb](Instaladores/yumoba_6.13.9_all.deb) | Instale o pacote pelo APT |
-| macOS Intel ou Apple Silicon | [Yumoba-6.13.9-macOS.zip](Instaladores/Yumoba-6.13.9-macOS.zip) | Extraia e mova `Yumoba.app` para Aplicativos |
+| Windows x64 | [Yumoba-7.0.0-Windows-x64.zip](Instaladores/Yumoba-7.0.0-Windows-x64.zip) | Extraia a pasta inteira e execute `Yumoba-v6.exe` |
+| Debian ou Ubuntu compatível | [yumoba_7.0.0_all.deb](Instaladores/yumoba_7.0.0_all.deb) | Instale o pacote pelo APT |
+| macOS Intel ou Apple Silicon | [Yumoba-7.0.0-macOS.zip](Instaladores/Yumoba-7.0.0-macOS.zip) | Extraia e mova `Yumoba.app` para Aplicativos |
 
 ### Conferir os arquivos
 
 Os valores abaixo correspondem aos três pacotes desta revisão. A instalação em Linux e macOS ainda aguarda validação nos próprios sistemas.
 
 ```text
-410afd5cb0429eac4c2e2886c6c7c268c3565fb5bd8516e76b12e5117edc613a  Yumoba-6.13.9-Windows-x64.zip
-1e004c405173b0b8cad2f6790a08daa2c503160b2f1f88152a2d27b59335d1d1  Yumoba-6.13.9-macOS.zip
-dd2c00fd638edcddef0f8a00a5c8bb0ae284c06e63e0de399fcf3b22fea64148  yumoba_6.13.9_all.deb
+d3fb01384aa093402fc2e3297eb54c6db84516771e47d80c34734104b533cf29  Yumoba-7.0.0-Windows-x64.zip
+b24a9f8477283d60dadb3b56d7f7bbe716fefa22d0e31265c839c3f34c0925ed  Yumoba-7.0.0-macOS.zip
+51168d74225121a5d3799f4f5daf17418e08e063dc3a612b60b505f304869c3e  yumoba_7.0.0_all.deb
 ```
 
 Confira a procedência antes de executar qualquer arquivo. Compare o resultado do comando do seu sistema com o SHA-256 publicado por um canal confiável. Interrompa a instalação se os valores divergirem. Um arquivo de hashes recebido junto com o pacote, sozinho, não comprova quem produziu o aplicativo.
@@ -51,11 +55,11 @@ Siga apenas a seção do seu sistema. Execute os comandos um por vez e pare se a
 3. No Explorador de Arquivos, abra a pasta do download. Digite `powershell` na barra de endereço e pressione **Enter**. Execute o comando abaixo e compare o campo `Hash` com o valor fornecido pelo distribuidor do ZIP Windows.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\Yumoba-6.13.9-Windows-x64.zip
+Get-FileHash -Algorithm SHA256 .\Yumoba-7.0.0-Windows-x64.zip
 ```
 
 4. No Explorador de Arquivos, clique com o botão direito no ZIP, escolha **Extrair tudo** e abra `Yumoba-v6.exe`. Mantenha a pasta `Assets` ao lado do executável.
-5. O Yumoba v6 é o cliente Windows nativo. Ele usa perfis locais protegidos pelo Windows e não importa arquivos de sessão incluídos no pacote.
+5. O Yumoba v7 é o cliente Windows nativo. Ele usa perfis locais protegidos pelo Windows e não importa arquivos de sessão incluídos no pacote.
 6. Na janela principal, abra **Ajuda → Sobre e atalhos** para conferir a versão. Em **Ferramentas → Senha mestra**, configure a proteção adicional dos perfis.
 
 ### Linux com pacotes Debian
@@ -65,20 +69,20 @@ Get-FileHash -Algorithm SHA256 .\Yumoba-6.13.9-Windows-x64.zip
 
 ```sh
 cd "$HOME/Downloads"
-sha256sum yumoba_6.13.9_all.deb
-dpkg-deb --info ./yumoba_6.13.9_all.deb
+sha256sum yumoba_7.0.0_all.deb
+dpkg-deb --info ./yumoba_7.0.0_all.deb
 ```
 
-3. Compare a primeira saída com o [SHA-256 do DEB](#conferir-os-arquivos). No resultado de `dpkg-deb`, procure `Package: yumoba6`, `Version: 6.13.9-1` e `Architecture: all`. A indicação `all` significa que o pacote contém scripts. Sua distribuição ainda precisa oferecer as bibliotecas exigidas.
+3. Compare a primeira saída com o [SHA-256 do DEB](#conferir-os-arquivos). No resultado de `dpkg-deb`, procure `Package: yumoba7`, `Version: 7.0.0-1` e `Architecture: all`. A indicação `all` significa que o pacote contém scripts. Sua distribuição ainda precisa oferecer as bibliotecas exigidas.
 4. Com autorização administrativa, atualize a lista de pacotes e instale o aplicativo. Leia as alterações propostas pelo APT antes de confirmar. As linhas 5 e 6 usam o mesmo lançador e não podem ser instaladas simultaneamente pelo APT.
 
 ```sh
 sudo apt update
-sudo apt install ./yumoba_6.13.9_all.deb
-dpkg-query -W yumoba6
+sudo apt install ./yumoba_7.0.0_all.deb
+dpkg-query -W yumoba7
 ```
 
-5. A consulta deve mostrar `yumoba6` e `6.13.9-1`. O prefixo `./` indica um arquivo local. Se o APT não encontrar o DEB, confira a pasta com `pwd` e o nome com `ls *.deb`. Se faltarem dependências, confira as versões disponíveis com `apt policy python3 python3-tk python3-cryptography python3-pyte openssh-client`. Evite forçar a instalação.
+5. A consulta deve mostrar `yumoba7` e `7.0.0-1`. O prefixo `./` indica um arquivo local. Se o APT não encontrar o DEB, confira a pasta com `pwd` e o nome com `ls *.deb`. Se faltarem dependências, confira as versões disponíveis com `apt policy python3 python3-tk python3-cryptography python3-pyte openssh-client`. Evite forçar a instalação.
 6. Se precisar de RDP, instale FreeRDP 3 com um cliente gráfico compatível. Em distribuições que oferecem o pacote para X11 ou XWayland, use `sudo apt install freerdp3-x11`.
 7. Abra **Yumoba** pelo menu de aplicativos ou execute `yumoba` sem sudo. Na primeira abertura, crie e confirme uma senha mestra com pelo menos 12 caracteres. Ao concluir, a janela inicial deve exibir a lista de conexões.
 
@@ -88,13 +92,13 @@ dpkg-query -W yumoba6
 
 ```sh
 cd "$HOME/Downloads"
-shasum -a 256 Yumoba-6.13.9-macOS.zip
+shasum -a 256 Yumoba-7.0.0-macOS.zip
 PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" python3 -I -c 'import sys, tkinter; print(sys.version, tkinter.TkVersion)'
 ```
 
 2. Compare o primeiro resultado com o [SHA-256 do ZIP](#conferir-os-arquivos). O segundo comando deve mostrar a versão do Python (3.11 ou posterior) e a do Tk. Se aparecer `No module named '_tkinter'`, instale uma distribuição de Python com Tk e repita a verificação. O comando usa os mesmos diretórios de busca do aplicativo.
 3. No Finder, clique duas vezes no ZIP. Arraste **Yumoba.app** para **Aplicativos**. Abra a cópia em **Aplicativos** com dois cliques. Se o macOS bloquear a execução, consulte o administrador ou aguarde uma distribuição assinada e notarizada.
-4. No primeiro uso, escolha **Instalar** para preparar as dependências. O aplicativo cria um ambiente em `~/Library/Application Support/Yumoba/runtime-6.13.9` e usa pip para obter pacotes binários. O preparo requer acesso à rede e pacotes compatíveis com sua arquitetura e versão do Python. **Cancelar** interrompe o preparo.
+4. No primeiro uso, escolha **Instalar** para preparar as dependências. O aplicativo cria um ambiente em `~/Library/Application Support/Yumoba/runtime-7.0.0` e usa pip para obter pacotes binários. O preparo requer acesso à rede e pacotes compatíveis com sua arquitetura e versão do Python. **Cancelar** interrompe o preparo.
 5. Se o preparo falhar, confira o acesso à internet e repita o teste do Python. Para ver detalhes, abra o Terminal e execute `/Applications/Yumoba.app/Contents/MacOS/Yumoba`. Se precisar de ajuda, informe o erro sem incluir dados pessoais.
 6. Crie e confirme uma senha mestra de pelo menos 12 caracteres. A janela principal deve apresentar a lista de conexões.
 7. Para RDP, instale FreeRDP 3 com cliente SDL. O aplicativo procura executáveis em diretórios conhecidos, incluindo `/opt/homebrew/bin`, `/usr/local/bin` e `/usr/bin`.
@@ -173,12 +177,12 @@ Feche o programa e copie os dois arquivos para armazenamento protegido. Guarde t
 
 Para recuperar a base, preserve o arquivo atual, copie o backup para a mesma pasta com o nome do arquivo principal e reabra o aplicativo. Uma cópia antiga pode exigir a senha anterior. Os formatos do Windows e do cliente portátil são diferentes.
 
-Eventos operacionais ficam em `eventos.log` no Windows e `events.log` no portátil. Há uma cópia anterior com sufixo `.1`. Consulte a [política de segurança](SECURITY.md) para saber o que é registrado.
+A Central de logs fica em Ferramentas no Windows e na barra lateral do portátil. A subpasta logs da base local guarda os endereços dos servidores. Cada arquivo tem limite de 30 MiB. A limpeza automática remove registros sem escrita há mais de 30 dias. Prefira a exportação sem endereços para suporte.
 
 ## Atualizar ou remover
 
-- **Windows** — Faça backup dos perfis. Feche o Yumoba e extraia o novo ZIP inteiro. Substitua o executável e a pasta de recursos da instalação. Abra o novo executável e confira as sessões e os grupos antes de remover a cópia anterior. Para desinstalar, retire os arquivos do programa e seus atalhos. Preserve a pasta de perfis.
-- **Linux:** instale o DEB mais recente pelo mesmo procedimento. Para remover o aplicativo, use `sudo apt remove yumoba6`.
+- **Windows** — Faça backup dos perfis. Feche o Yumoba e extraia o novo ZIP inteiro. Substitua o executável, a configuração, as bibliotecas e a pasta de recursos da instalação. Abra o novo executável e confira as sessões e os grupos antes de remover a cópia anterior. Para desinstalar, retire os arquivos do programa e seus atalhos. Preserve a pasta de perfis.
+- **Linux:** instale o DEB mais recente pelo mesmo procedimento. Para remover o aplicativo, use `sudo apt remove yumoba7`.
 - **macOS:** feche o programa e substitua Yumoba.app pela versão verificada. Para desinstalar, mova o aplicativo para a Lixeira. Ambientes Python específicos de versões antigas podem permanecer na pasta de suporte.
 
 A remoção do aplicativo preserva os perfis. Antes de voltar para uma versão anterior, confirme se ela consegue ler a base atual e mantenha o backup correspondente.

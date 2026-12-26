@@ -1,5 +1,6 @@
 """Terminal POSIX em abas. O processo filho assume a PTY antes de executar o cliente."""
 import os
+import time
 import re
 import subprocess
 import sys
@@ -153,9 +154,17 @@ class Terminal(tk.Text):
         self.jump_input = value if valid else None
 
     def send(self, event):
+        if getattr(self, "ended_ssh", False):
+            if event.char in ("r","R","q","Q") and not event.state & (4|8):
+                self.finish_action(event.char.lower())
+            return "break"
         if event.keysym == "F11":
             return
         if event.keysym in ("Return", "KP_Enter"):
+            screen = getattr(self, "screen", None)
+            if screen is not None:
+                line = screen.display[screen.cursor.y].rstrip()
+                self.manual_exit = time.monotonic()+5 if re.search(r"(?:^|[#$>%❯➜])\s*(?:exit|logout)(?:\s+\d+)?$",line) else 0
             local, self.jump_input = (self.jump_input or "").strip(), ""
             if getattr(self, "jump_history", False):
                 self.jump_history = False
@@ -171,6 +180,9 @@ class Terminal(tk.Text):
         elif event.keysym == "BackSpace":
             if self.jump_input is not None:
                 self.jump_input = self.jump_input[:-1]
+        elif event.char == "\x04":
+            self.manual_exit = time.monotonic()+5
+            self.jump_input = None
         elif event.char in ("\x03","\x15"):
             self.jump_input = ""
         elif event.char:
@@ -248,6 +260,22 @@ class Terminal(tk.Text):
             self.draw()
         if data == b"":
             self.stop()
+            if getattr(self, "finish_action", None):
+                tail = "".join(line.rstrip() for line in self.screen.display)[-768:]
+                timeout = re.search(r"timed out waiting for input|auto-?logout|idle timeout|inactivity timeout", tail, re.I)
+                if timeout and hasattr(self,"log_host"):
+                    from diagnostics import event
+                    event("ssh_idle",host=self.log_host)
+                if not timeout and getattr(self, "back", None) and time.monotonic() < getattr(self,"manual_exit",0):
+                    self.after_idle(self.back)
+                    return
+                self.ended_ssh = True
+                label = "Voltar" if getattr(self, "back", None) else "Fechar aba"
+                self.insert("end", "\n[SSH encerrado]  R · Reconectar   Q · "+label+"\n")
+                self.see("end")
+                if self.winfo_viewable() and self.winfo_toplevel().focus_displayof() is not None:
+                    self.focus_set()
+                return
             if getattr(self, "back", None):
                 self.after_idle(self.back)
                 return
@@ -261,6 +289,9 @@ class Terminal(tk.Text):
             self.shared.stop()
             self.shared = None
         if self.fd is not None:
+            if hasattr(self,"log_host"):
+                from diagnostics import event as record
+                record("ssh_error" if self.proc.poll()==255 else "ssh_closed",host=self.log_host)
             os.close(self.fd)
             self.fd = None
             if self.proc.poll() is None:
