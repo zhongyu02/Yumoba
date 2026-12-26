@@ -17,12 +17,12 @@ using System.Text;
 using System.Security.Cryptography;
 using System.Runtime.InteropServices;
 
-[assembly: System.Reflection.AssemblyTitle("Yumoba v7.0.1")]
+[assembly: System.Reflection.AssemblyTitle("Yumoba v7.0.2")]
 [assembly: System.Reflection.AssemblyProduct("Yumoba")]
 [assembly: System.Reflection.AssemblyDescription("Cliente de sessões para Windows")]
-[assembly: System.Reflection.AssemblyVersion("7.0.1.0")]
-[assembly: System.Reflection.AssemblyFileVersion("7.0.1.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("7.0.1")]
+[assembly: System.Reflection.AssemblyVersion("7.0.2.0")]
+[assembly: System.Reflection.AssemblyFileVersion("7.0.2.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("7.0.2")]
 
 class DesktopRdp:AxHost {
  public DesktopRdp():base("A0C63C30-F08D-4AB4-907C-34905D770C7D"){}
@@ -3033,7 +3033,7 @@ class Painel:Form{
  AtualizarHome();Estado();
  }
  void Estado(){
- var p=Contexto();status.Text="  "+(p==null?"Yumoba  •  v7.0.1":p.Tipo+"     "+p.Nome+"     "+p.Host+(String.IsNullOrEmpty(p.Porta)?"":"  ·  "+p.Porta)+(String.IsNullOrEmpty(p.Via)?"":"     via gateway SSH"))+"      |      "+Math.Max(0,abas.TabPages.Count-1+(fixada==null?0:1))+" abas abertas";
+ var p=Contexto();status.Text="  "+(p==null?"Yumoba  •  v7.0.2":p.Tipo+"     "+p.Nome+"     "+p.Host+(String.IsNullOrEmpty(p.Porta)?"":"  ·  "+p.Porta)+(String.IsNullOrEmpty(p.Via)?"":"     via gateway SSH"))+"      |      "+Math.Max(0,abas.TabPages.Count-1+(fixada==null?0:1))+" abas abertas";
  }
  void AtualizarHome(){
  if(atalhos==null)return;
@@ -3250,7 +3250,7 @@ class Painel:Form{
 
 
  void Ajuda(){
- YumobaMessage.Show(this,"Yumoba v7.0.1"+Environment.NewLine+Environment.NewLine+"SSH encerrado: R reconecta, Q fecha a aba ou volta ao servidor anterior, S salva a saída.\nCtrl+Shift+J    SSH via servidor atual na mesma aba\nCtrl+Shift+C / V    Copiar e colar em SSH\nRDP    Ctrl+C / V habilitado por padrão\nCtrl+N    Nova sessão\nCtrl+E    Editar sessão\nCtrl+W    Fechar aba fora do terminal\nCtrl+Shift+D    Dividir ou reunir SSH\nCtrl+Tab    Próxima aba\nCtrl+B    Ocultar ou mostrar sessões\nCtrl+F    Buscar sessões\nF11    Tela cheia da sessão ativa ou voltar\nCtrl+Alt+Pause    Alternar tela cheia nativa RDP\n\nSSH e RDP abrem em abas. O painel SFTP usa a conexão SSH. Perfis independentes de SFTP e túneis usam OpenSSH. Os perfis da v5 continuam separados.","Sobre o Yumoba");
+ YumobaMessage.Show(this,"Yumoba v7.0.2"+Environment.NewLine+Environment.NewLine+"SSH encerrado: R reconecta, Q fecha a aba ou volta ao servidor anterior, S salva a saída.\nCtrl+Shift+J    SSH via servidor atual na mesma aba\nCtrl+Shift+C / V    Copiar e colar em SSH\nRDP    Ctrl+C / V habilitado por padrão\nCtrl+N    Nova sessão\nCtrl+E    Editar sessão\nCtrl+W    Fechar aba fora do terminal\nCtrl+Shift+D    Dividir ou reunir SSH\nCtrl+Tab    Próxima aba\nCtrl+B    Ocultar ou mostrar sessões\nCtrl+F    Buscar sessões\nF11    Tela cheia da sessão ativa ou voltar\nCtrl+Alt+Pause    Alternar tela cheia nativa RDP\n\nSSH e RDP abrem em abas. O painel SFTP usa a conexão SSH. Perfis independentes de SFTP e túneis usam OpenSSH. Os perfis da v5 continuam separados.","Sobre o Yumoba");
  }
  ToolStripMenuItem Comando(ToolStripItemCollection itens,string nome,Action acao,Keys atalho=Keys.None){
  var item=new ToolStripMenuItem(Idioma.T(nome)){ForeColor=UI.Texto,BackColor=UI.Area,ShortcutKeys=atalho};
@@ -3623,7 +3623,7 @@ class Painel:Form{
  lateral.Controls.Add(arvore);lateral.Controls.Add(topo);lateral.Controls.Add(rodape);Trilho();
  }
  void Construir(){
- Text="Yumoba v7.0.1";Font=UI.Fonte(13);AutoScaleMode=AutoScaleMode.None;ForeColor=UI.Texto;BackColor=UI.Fundo;StartPosition=FormStartPosition.CenterScreen;FormBorderStyle=FormBorderStyle.None;
+ Text="Yumoba v7.0.2";Font=UI.Fonte(13);AutoScaleMode=AutoScaleMode.None;ForeColor=UI.Texto;BackColor=UI.Fundo;StartPosition=FormStartPosition.CenterScreen;FormBorderStyle=FormBorderStyle.None;
   MinimumSize=new Size(800,500);var work=Screen.FromPoint(Cursor.Position).WorkingArea;ClientSize=new Size(Math.Max(800,Math.Min(1230,work.Width-60)),Math.Max(500,Math.Min(765,work.Height-90)));
  imagens.ImageSize=new Size(15,15);imagens.ColorDepth=ColorDepth.Depth32Bit;
  foreach(var k in UI.tipos.Concat(new[]{"Pasta","Início","Nova"})){imagens.Images.Add(k,UI.Icone(k,15));imagens.Images.Add(k+"Aberta",UI.IconeAberta(k,15));}
@@ -3809,11 +3809,11 @@ catch{Fechar(t);throw;}
 
  Application.EnableVisualStyles();
  using(var m=new System.Threading.Mutex(false,@"Local\YumobaV6")){
- bool livre=true;try{livre=m.WaitOne(0);}catch(System.Threading.AbandonedMutexException){}if(!livre){YumobaMessage.Show("Yumoba v7.0.1 já está aberto.");return;}
+ bool livre=true;try{livre=m.WaitOne(0);}catch(System.Threading.AbandonedMutexException){}if(!livre){YumobaMessage.Show("Yumoba v7.0.2 já está aberto.");return;}
  RegistroLocal.Iniciar(dir);
  Application.ThreadException+=delegate(object sender,System.Threading.ThreadExceptionEventArgs argsErro){RegistroLocal.Erro(argsErro.Exception);YumobaMessage.Show("Falha na interface. Confira a Central de logs antes de continuar.","Yumoba");};
  try{PrepararDev(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Yumoba","v5","perfis.xml"),db);Repositorio.Inicializar(db,()=>Repositorio.Pedir("Desbloquear Yumoba v7",false),true);
- Aparencia.Ler(dir);using(var w=new Painel()){w.Shown+=delegate{RegistroLocal.Medir();CentralAutenticacao.AoAbrir(w);w.Vigiar();w.VerificarLote();w.ConsultarVersao(false);};Application.Run(w);}}catch(OperationCanceledException){}catch(CryptographicException){RegistroLocal.Gravar("Segurança","Erro","Falha ao desbloquear perfis");YumobaMessage.Show("Não foi possível abrir os perfis protegidos. Confira a senha mestra, a conta Windows e a integridade dos arquivos.");}catch(Exception e){RegistroLocal.Erro(e);YumobaMessage.Show(e.Message);}finally{RegistroLocal.Parar();Repositorio.Limpar();m.ReleaseMutex();}
+ Iconografia.atual=Iconografia.Ler(dir);Aparencia.Ler(dir);using(var w=new Painel()){w.Shown+=delegate{RegistroLocal.Medir();CentralAutenticacao.AoAbrir(w);w.Vigiar();w.VerificarLote();w.ConsultarVersao(false);};Application.Run(w);}}catch(OperationCanceledException){}catch(CryptographicException){RegistroLocal.Gravar("Segurança","Erro","Falha ao desbloquear perfis");YumobaMessage.Show("Não foi possível abrir os perfis protegidos. Confira a senha mestra, a conta Windows e a integridade dos arquivos.");}catch(Exception e){RegistroLocal.Erro(e);YumobaMessage.Show(e.Message);}finally{RegistroLocal.Parar();Repositorio.Limpar();m.ReleaseMutex();}
  }
  }
 }
@@ -4031,6 +4031,138 @@ static class Aparencia {
   using(var f=new Preferencias(painel,dir))f.ShowDialog(painel);
  }
 }
+class Iconografia {
+ static readonly Dictionary<string,int> glifos=new Dictionary<string,int>{
+  {"SSH",0xE756},
+  {"Terminal",0xE756},
+  {"RDP",0xE7F4},
+  {"SFTP",0xE8B7},
+  {"Pasta",0xE8B7},
+  {"Grupos",0xE902},
+  {"Nova pasta",0xE8F4},
+  {"Recentes",0xE823},
+  {"Local",0xE80F},
+  {"Início",0xE80F},
+  {"Remoto",0xE774},
+  {"SOCKS5",0xE968},
+  {"Túneis",0xE968},
+  {"Externo",0xE943},
+  {"Código",0xE943},
+  {"Nova",0xE710},
+  {"Sessão",0xE710},
+  {"Conectar",0xE703},
+  {"Editar",0xE70F},
+  {"Renomear",0xE8AC},
+  {"Duplicar",0xE8C8},
+  {"Sessões",0xE8F1},
+  {"Copiar",0xE8C8},
+  {"Tela cheia",0xE740},
+  {"Dividir",0xE745},
+  {"Localizar",0xE721},
+  {"Fechar",0xE711},
+  {"Minimizar",0xE921},
+  {"Maximizar",0xE922},
+  {"Restaurar",0xE923},
+  {"Anterior",0xE76B},
+  {"Próximo",0xE76C},
+  {"Ajuda",0xE897},
+  {"Atualizar",0xE72C},
+  {"Subir",0xE74A},
+  {"Pai",0xE74A},
+  {"Enviar",0xE898},
+  {"Baixar",0xE896},
+  {"Arquivo",0xE7C3},
+  {"Texto",0xE8A5},
+  {"Imagem",0xE91B},
+  {"Compactado",0xF012},
+  {"Apagar",0xE74D},
+  {"Configurações",0xE713},
+  {"Link",0xE71B}
+ };
+ internal static Iconografia atual=new Iconografia();
+ internal bool windows;
+ internal Dictionary<string,string> itens=new Dictionary<string,string>();
+ internal Iconografia Copia(){return new Iconografia{windows=windows,itens=new Dictionary<string,string>(itens)};}
+ static string Arquivo(string dir){return Path.Combine(dir,"icones.ini");}
+ internal static Iconografia Ler(string dir){
+  var c=new Iconografia();
+  try{
+   foreach(var linha in File.ReadAllLines(Arquivo(dir))){
+    var a=linha.Split('=');
+    if(a.Length!=2)continue;
+    if(a[0]=="Windows")c.windows=a[1]=="1";
+    else if(glifos.ContainsKey(a[0])&&a[1].Length>1&&"BW".Contains(a[1][0])&&glifos.ContainsKey(a[1].Substring(1)))c.itens[a[0]]=a[1];
+   }
+  }catch(IOException){}catch(UnauthorizedAccessException){}
+  return c;
+ }
+ internal void Salvar(string dir){
+  Directory.CreateDirectory(dir);
+  var path=Arquivo(dir);var temp=path+".tmp";
+  File.WriteAllLines(temp,new[]{windows?"Windows=1":"Windows=0"}.Concat(itens.Select(x=>x.Key+"="+x.Value)).ToArray());
+  File.Copy(temp,path,true);File.Delete(temp);
+ }
+ internal Image Imagem(string id,int tam){
+  string opt;bool win=windows;
+  if(itens.TryGetValue(id,out opt)){win=opt[0]=='W';id=opt.Substring(1);}
+  int codigo;
+  if(win&&glifos.TryGetValue(id,out codigo)){
+   using(var f=new Font("Segoe MDL2 Assets",tam*.86f,FontStyle.Regular,GraphicsUnit.Pixel)){
+    if(f.Name=="Segoe MDL2 Assets"){
+     var b=new Bitmap(tam,tam);
+     using(var g=Graphics.FromImage(b))using(var tinta=new SolidBrush(UI.Texto))
+     using(var fmt=new StringFormat{Alignment=StringAlignment.Center,LineAlignment=StringAlignment.Center,FormatFlags=StringFormatFlags.NoWrap|StringFormatFlags.NoClip}){
+      g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+      g.DrawString(((char)codigo).ToString(),f,tinta,new RectangleF(0,0,tam,tam),fmt);
+     }
+     return b;
+    }
+   }
+  }
+  return UI.AssetOriginal(id,tam);
+ }
+ static string T(string pt,string en){return Idioma.ingles?en:pt;}
+ internal bool Editar(Form dono){
+  using(var f=new YumobaWindow{Text=T("Ícones da interface","Interface icons"),ClientSize=new Size(580,414),StartPosition=FormStartPosition.CenterParent,ShowInTaskbar=false}){
+   UI.TextoEm(f,T("Conjunto padrão","Default set"),20,14,540,25,true);
+   var suite=UI.Por(f,new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList},20,44,540,32);
+   suite.Items.AddRange(new[]{"Bootstrap","Windows • Segoe MDL2"});suite.SelectedIndex=windows?1:0;
+   UI.TextoEm(f,T("Ação","Action"),20,92,210,26,true);
+   UI.TextoEm(f,T("Ícone específico","Individual icon"),246,92,310,26,true);
+   var lista=UI.Por(f,new ListBox{BackColor=UI.Campo,ForeColor=UI.Texto,IntegralHeight=false},20,126,210,174);
+   var escolha=UI.Por(f,new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList},246,126,314,32);
+   var nomes=glifos.Keys.OrderBy(x=>x).ToArray();
+   var opcoes=new List<string>{""};escolha.Items.Add(T("Usar conjunto padrão","Use default set"));
+   foreach(var n in nomes)lista.Items.Add(Idioma.T(n));
+   foreach(var prefixo in new[]{"B","W"})foreach(var n in nomes){
+    opcoes.Add(prefixo+n);escolha.Items.Add((prefixo=="B"?"Bootstrap":"Windows")+"  /  "+Idioma.T(n));
+   }
+   var previa=UI.Por(f,new Panel{BackColor=UI.Barra},246,168,314,75);
+   previa.Paint+=delegate(object sender,PaintEventArgs e){
+    if(lista.SelectedIndex<0)return;
+    int x=80;
+    foreach(int t in new[]{16,24,40})using(var img=Imagem(nomes[lista.SelectedIndex],t)){
+     if(img!=null)e.Graphics.DrawImageUnscaled(img,x,(75-t)/2);x+=60;
+    }
+   };
+   Action atualizar=()=>{string v;escolha.SelectedIndex=itens.TryGetValue(nomes[lista.SelectedIndex],out v)?opcoes.IndexOf(v):0;previa.Invalidate();};
+   lista.SelectedIndexChanged+=delegate{if(lista.SelectedIndex>=0)atualizar();};
+   escolha.SelectedIndexChanged+=delegate{
+    if(lista.SelectedIndex<0||escolha.SelectedIndex<0)return;
+    string id=nomes[lista.SelectedIndex];
+    if(escolha.SelectedIndex==0)itens.Remove(id);else itens[id]=opcoes[escolha.SelectedIndex];
+    previa.Invalidate();
+   };
+   suite.SelectedIndexChanged+=delegate{windows=suite.SelectedIndex==1;previa.Invalidate();};
+   lista.SelectedIndex=0;
+   UI.Btn(f,T("Limpar todas as exceções","Clear all overrides"),246,262,314,36,()=>{itens.Clear();atualizar();});
+   UI.TextoEm(f,T("Clique em Aplicar na personalização e reinicie o Yumoba.","Click Apply in Customize and restart Yumoba."),20,307,540,44);
+   f.CancelButton=UI.Btn(f,Idioma.T("Cancelar"),292,358,126,36,()=>f.DialogResult=DialogResult.Cancel);
+   f.AcceptButton=UI.Btn(f,"OK",434,358,126,36,()=>f.DialogResult=DialogResult.OK,true);
+   return f.ShowDialog(dono)==DialogResult.OK;
+  }
+ }
+}
 class Preferencias:YumobaWindow {
  int escolha=Aparencia.tema,logo=Aparencia.icone;
  Button[] temas=new Button[Aparencia.nomes.Length],logos=new Button[Simbolos.Nomes.Length];
@@ -4126,9 +4258,11 @@ class Preferencias:YumobaWindow {
   };
   pixels.ValueChanged+=delegate{previa.Invalidate();};realce.CheckedChanged+=delegate{previa.Invalidate();};
   en=UI.Check(this,T("Menus em inglês (prévia)  •  Reinicie para mudar o idioma","English menus (preview)  •  Restart to change language"),22,535,693,Idioma.ingles);
-  UI.Btn(this,Idioma.T("Restaurar padrão"),22,574,174,36,()=>{familia.SelectedIndex=escala.SelectedIndex=espaco.SelectedIndex=acento.SelectedIndex=0;en.Checked=false;mini.Checked=false;fonte.SelectedIndex=tinta.SelectedIndex=0;pixels.Value=12;realce.Checked=true;Selecionar(0,0);});
+  var icones=Iconografia.Ler(dir);
+  UI.Btn(this,T("Ícones da interface…","Interface icons…"),210,574,265,36,()=>{var copia=icones.Copia();if(copia.Editar(this))icones=copia;});
+  UI.Btn(this,Idioma.T("Restaurar padrão"),22,574,174,36,()=>{icones=new Iconografia();familia.SelectedIndex=escala.SelectedIndex=espaco.SelectedIndex=acento.SelectedIndex=0;en.Checked=false;mini.Checked=false;fonte.SelectedIndex=tinta.SelectedIndex=0;pixels.Value=12;realce.Checked=true;Selecionar(0,0);});
   CancelButton=UI.Btn(this,Idioma.T("Cancelar"),494,574,109,36,()=>{DialogResult=DialogResult.Cancel;});
-  AcceptButton=UI.Btn(this,Idioma.T("Aplicar"),613,574,113,36,()=>{Aparencia.Salvar(painel,dir,escolha,(int)pixels.Value,realce.Checked,en.Checked,logo,fonte.SelectedIndex,tinta.SelectedIndex,mini.Checked,familia.SelectedIndex,escala.SelectedIndex,espaco.SelectedIndex,acento.SelectedIndex);DialogResult=DialogResult.OK;},true);
+  AcceptButton=UI.Btn(this,Idioma.T("Aplicar"),613,574,113,36,()=>{try{icones.Salvar(dir);}catch(Exception ex){YumobaMessage.Show(ex.Message);return;}Aparencia.Salvar(painel,dir,escolha,(int)pixels.Value,realce.Checked,en.Checked,logo,fonte.SelectedIndex,tinta.SelectedIndex,mini.Checked,familia.SelectedIndex,escala.SelectedIndex,espaco.SelectedIndex,acento.SelectedIndex);DialogResult=DialogResult.OK;},true);
   Selecionar(escolha,logo);
  }
 }
@@ -4213,7 +4347,8 @@ static class UI {
    default:return null;
   }
  }
-  internal static Image CarregarAsset(string id,int tam){
+  internal static Image CarregarAsset(string id,int tam){return Iconografia.atual.Imagem(id,tam);}
+ internal static Image AssetOriginal(string id,int tam){
   var nome=Asset(id);if(nome==null)return null;
    string caminho=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Assets",nome);
   if(!File.Exists(caminho))return null;
@@ -4331,7 +4466,7 @@ class Editor:YumobaWindow {
  var p=atual??new Perfil{Tipo=padrao};
  perfilOriginal=p.Tipo;
  preservada=!copia&&!String.IsNullOrEmpty(p.Segredo);
- Text=(atual==null?"Nova sessão":copia?"Duplicar sessão":"Editar sessão")+"   •   Yumoba v7.0.1";
+ Text=(atual==null?"Nova sessão":copia?"Duplicar sessão":"Editar sessão")+"   •   Yumoba v7.0.2";
  BackColor=UI.Fundo;ForeColor=UI.Texto;Font=UI.Fonte();AutoScaleMode=AutoScaleMode.None;
  StartPosition=FormStartPosition.CenterParent;ShowInTaskbar=false;MinimizeBox=false;MinimumSize=new Size(580,390);
  var wa=Screen.FromPoint(Cursor.Position).WorkingArea;

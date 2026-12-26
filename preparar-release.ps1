@@ -8,7 +8,7 @@ function Remove-PreviousYumobaPackages {
     if ($folder.FullName -notin @((Join-Path $PSScriptRoot 'Instaladores'),(Join-Path $PSScriptRoot 'portable\dist')) -or
         ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Pasta de instaladores inválida.' }
     foreach ($item in Get-ChildItem -LiteralPath $folder.FullName -File) {
-        if ($item.Name -match '^(?:Yumoba-(?<v>\d+\.\d+\.\d+)-(?:macOS|Windows-x64)\.zip|yumoba_(?<v>\d+\.\d+\.\d+)_all\.deb)$' -and
+        if ($item.Name -match '^(?:Yumoba-Setup-(?<v>\d+\.\d+\.\d+)-x64\.exe|Yumoba-(?<v>\d+\.\d+\.\d+)-(?:macOS|Windows-x64)\.zip|yumoba_(?<v>\d+\.\d+\.\d+)_all\.deb)$' -and
             [version]$Matches.v -lt $Current) {
             Remove-Item -LiteralPath $item.FullName -ErrorAction Stop
         }
@@ -76,7 +76,15 @@ try {
         finally {$stream.Dispose()}
     } finally {$arquivo.Dispose()}
     Copy-Item -LiteralPath RELEASE.md -Destination $dir -Force
-    if ($files.Count -ne 3) {throw 'Exigem-se três pacotes.'}
+    & .\build-instalador.ps1
+    $setup="Yumoba-Setup-$versao-x64.exe"
+    if($Certificado){
+        $sig=Set-AuthenticodeSignature -LiteralPath $setup -Certificate $cert -HashAlgorithm SHA256
+        if($sig.Status -ne 'Valid'){throw 'Assinatura do instalador inválida.'}
+    }
+    Copy-Item -LiteralPath $setup -Destination $dir -Force
+    $files += $setup
+    if ($files.Count -ne 4) {throw 'Exigem-se quatro arquivos.'}
     foreach ($f in $files) {if (!(Test-Path -LiteralPath "$dir\$f" -PathType Leaf)) {throw "Ausente $f"}}
     $files | ForEach-Object { (Get-FileHash -LiteralPath "$dir\$_").Hash.ToLowerInvariant()+'  '+$_ } | Set-Content "$dir\SHA256SUMS.txt" -Encoding ASCII
     Remove-PreviousYumobaPackages -Directory $dir -Current $versao

@@ -1,4 +1,6 @@
-# Yumoba 7.0.1
+# Yumoba 7.0.2
+
+O instalador do Windows cria atalhos e permite iniciar o Yumoba com o Windows. Em **Exibir → Personalizar → Ícones da interface**, escolha Bootstrap ou Windows e ajuste os ícones de cada ação. Aplique e reinicie o Yumoba.
 
 ## Personalização e RDP
 

@@ -77,6 +77,26 @@ class AparenciaQA {
  }
  File.WriteAllText(Path.Combine(dir,"aparencia.ini"),"999\n0\nTrue\nen");
  Aparencia.Ler(dir);Test(Aparencia.tema==1&&Aparencia.tamanho==16,"bad input");
+ using(var timer=new System.Windows.Forms.Timer{Interval=250}){
+ timer.Tick+=delegate{
+ var modal=Application.OpenForms.Cast<Form>().Last();timer.Stop();
+ try{
+ var combos=modal.Controls.OfType<ComboBox>().OrderBy(b=>b.Top).ToArray();
+ combos[0].SelectedIndex=1;combos[1].SelectedIndex=2;
+ using(var bmp=new Bitmap(modal.Width,modal.Height)){modal.DrawToBitmap(bmp,modal.ClientRectangle);bmp.Save("IconesQA.png");}
+ modal.AcceptButton.PerformClick();
+ }finally{modal.Close();}
+ };
+ timer.Start();var ed=new Iconografia();ed.Editar(null);Test(ed.windows&&ed.itens.Count==1,"editor");
+ }
+ var suiteQA=new Iconografia{windows=true};suiteQA.itens["SSH"]="BRDP";suiteQA.Salvar(dir);
+ var salvo=Iconografia.Ler(dir);Test(salvo.windows&&salvo.itens["SSH"]=="BRDP","override");
+ using(var a=(Bitmap)salvo.Imagem("SSH",24))using(var b=(Bitmap)UI.AssetOriginal("RDP",24))
+ for(int x=0;x<24;x++)for(int y=0;y<24;y++)Test(a.GetPixel(x,y)==b.GetPixel(x,y),"swap");
+ foreach(string id in new[]{"SSH","Terminal","RDP","SFTP","Pasta","Grupos","Nova pasta","Recentes","Local","Início","Remoto","SOCKS5","Túneis","Externo","Código","Nova","Sessão","Conectar","Editar","Renomear","Duplicar","Sessões","Copiar","Tela cheia","Dividir","Localizar","Fechar","Minimizar","Maximizar","Restaurar","Anterior","Próximo","Ajuda","Atualizar","Subir","Pai","Enviar","Baixar","Arquivo","Texto","Imagem","Compactado","Apagar","Configurações","Link"})using(var img=(Bitmap)suiteQA.Imagem(id,24))
+ Test(Enumerable.Range(0,576).Any(i=>img.GetPixel(i%24,i/24).A>0),id);
+ new Iconografia().Salvar(dir);Test(!Iconografia.Ler(dir).windows&&Iconografia.Ler(dir).itens.Count==0,"reset");
+ Console.WriteLine("Icon sets OK");File.Delete(Path.Combine(dir,"icones.ini"));
  File.Delete(Path.Combine(dir,"aparencia.ini"));Directory.Delete(dir);
  }}catch(Exception e){Console.WriteLine(e);Environment.ExitCode=1;}}
 }
