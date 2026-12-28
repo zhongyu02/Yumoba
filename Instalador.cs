@@ -9,9 +9,9 @@ using System.Linq;
 using Microsoft.Win32;
 using System.Runtime.InteropServices;
 using System.Diagnostics;
-[assembly:AssemblyVersion("7.0.2.0")]
+[assembly:AssemblyVersion("7.0.3.0")]
 class Instalador : Form {
- const string Nome="Yumoba", Versao="7.0.2", Marcador="yumoba.manifest";
+ const string Nome="Yumoba", Versao="7.0.3", Marcador="yumoba.manifest";
  static string Base=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
  static string Raiz=Path.Combine(Base,"Programs",Nome,"App");
  static string App {get{return Path.Combine(Raiz,"yumoba.exe");}}

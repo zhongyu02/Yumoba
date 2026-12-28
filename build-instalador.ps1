@@ -1,7 +1,7 @@
 ﻿$ErrorActionPreference='Stop'
 Push-Location $PSScriptRoot
 try {
- if((Get-Item Yumoba-v6.exe).VersionInfo.FileVersion -ne '7.0.2.0'){throw 'Compile o cliente 7.0.2 antes de gerar o instalador.'}
+ if((Get-Item Yumoba-v6.exe).VersionInfo.FileVersion -ne '7.0.3.0'){throw 'Compile o cliente 7.0.3 antes de gerar o instalador.'}
  Add-Type -AssemblyName System.IO.Compression,System.IO.Compression.FileSystem
  $csc="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
  $opts=@('/nologo','/platform:x64','/win32icon:Assets\Yumoba.ico','/r:System.IO.Compression.dll','/r:Microsoft.CSharp.dll')
@@ -20,7 +20,7 @@ try {
  if($LASTEXITCODE){throw 'Compilação QA'}
  & .\CheckInstalador.exe
  if($LASTEXITCODE){throw 'Teste do instalador'}
- & $csc @opts /resource:Instalador-payload.zip,pacote /target:winexe /out:Yumoba-Setup-7.0.2-x64.exe Instalador.cs
+ & $csc @opts /resource:Instalador-payload.zip,pacote /target:winexe /out:Yumoba-Setup-7.0.3-x64.exe Instalador.cs
  if($LASTEXITCODE){throw 'Instalador'}
- Get-FileHash Yumoba-Setup-7.0.2-x64.exe
+ Get-FileHash Yumoba-Setup-7.0.3-x64.exe
 }finally{Pop-Location}

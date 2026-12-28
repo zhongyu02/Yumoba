@@ -7,7 +7,7 @@ A versão é uma prévia local. Os pacotes de teste não têm assinatura do forn
 1. Obtenha o arquivo do distribuidor autorizado. Compare o SHA-256 com o valor divulgado em um canal confiável. O hash de um arquivo recebido junto com o próprio arquivo não autentica o autor.
 2. Use uma conta individual e o bloqueio de tela do sistema. No Windows, habilite **Ferramentas → Senha mestra**. No Linux e macOS a senha mestra já é obrigatória. Não guarde senhas, tokens ou chaves em nomes, caminhos ou descrições.
 3. Confirme a impressão digital SSH por outro canal. Se ela mudar, interrompa o acesso e peça confirmação ao administrador. Confira o certificado RDP. O SFTP externo pode manter um registro de confiança diferente.
-4. Na versão 7.0.2, o RDP compartilha a área de transferência por padrão inclusive para perfis antigos. Desative antes de conectar a um destino não confiável. Revise colagens multilinha. Restrinja túneis no servidor. Se a política proibir coleta, desmarque o monitor no perfil SSH **antes de conectar**. Uma sessão já aberta precisa ser reconectada.
+4. Na versão 7.0.3, o RDP compartilha a área de transferência por padrão inclusive para perfis antigos. Desative antes de conectar a um destino não confiável. Revise colagens multilinha. Restrinja túneis no servidor. Se a política proibir coleta, desmarque o monitor no perfil SSH **antes de conectar**. Uma sessão já aberta precisa ser reconectada.
 5. Preserve o arquivo principal e a cópia anterior com o programa fechado. No Windows, a restauração depende da conta original e da senha mestra quando configurada. Uma cópia antiga pode exigir a senha anterior. No Mac e Linux, preserve profiles.ymp e profiles.bak. Não sincronize esses dados com repositórios públicos.
 
 ## Controles implementados e alcance
@@ -75,7 +75,7 @@ Só prossiga após o resultado Accepted. Se houver recusa, leia o relatório e c
 xcrun stapler staple Yumoba.app
 xcrun stapler validate Yumoba.app
 spctl --assess --type execute --verbose Yumoba.app
-ditto -c -k --keepParent Yumoba.app Yumoba-7.0.2-macOS.zip
+ditto -c -k --keepParent Yumoba.app Yumoba-7.0.3-macOS.zip
 ```
 
 Consulte o [guia de notarização da Apple](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution). Distribua somente o ZIP final.

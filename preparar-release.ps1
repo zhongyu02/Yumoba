@@ -17,7 +17,7 @@ function Remove-PreviousYumobaPackages {
 
 Push-Location $PSScriptRoot
 try {
-    & .\verificar-git.ps1
+    & .\verificar-git.ps1 -PacotesAnteriores
     git diff --quiet --
     if ($LASTEXITCODE) { throw 'Revise as mudanças fora do índice.' }
     $versao=(Get-Content VERSION -Raw).Trim()

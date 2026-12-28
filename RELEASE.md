@@ -1,4 +1,6 @@
-# Yumoba 7.0.2
+# Yumoba 7.0.3
+
+No Windows, o painel **Sessões** se oculta quando a conexão SSH ou RDP é estabelecida na aba visível. Use **Ctrl+B** ou **Sessões** para reabri-lo. O painel SFTP continua disponível.
 
 O instalador do Windows cria atalhos e permite iniciar o Yumoba com o Windows. Em **Exibir → Personalizar → Ícones da interface**, escolha Bootstrap ou Windows e ajuste os ícones de cada ação. Aplique e reinicie o Yumoba.
 

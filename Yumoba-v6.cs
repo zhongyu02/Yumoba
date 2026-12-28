@@ -17,12 +17,12 @@ using System.Text;
 using System.Security.Cryptography;
 using System.Runtime.InteropServices;
 
-[assembly: System.Reflection.AssemblyTitle("Yumoba v7.0.2")]
+[assembly: System.Reflection.AssemblyTitle("Yumoba v7.0.3")]
 [assembly: System.Reflection.AssemblyProduct("Yumoba")]
 [assembly: System.Reflection.AssemblyDescription("Cliente de sessões para Windows")]
-[assembly: System.Reflection.AssemblyVersion("7.0.2.0")]
-[assembly: System.Reflection.AssemblyFileVersion("7.0.2.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("7.0.2")]
+[assembly: System.Reflection.AssemblyVersion("7.0.3.0")]
+[assembly: System.Reflection.AssemblyFileVersion("7.0.3.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("7.0.3")]
 
 class DesktopRdp:AxHost {
  public DesktopRdp():base("A0C63C30-F08D-4AB4-907C-34905D770C7D"){}
@@ -39,14 +39,14 @@ class DesktopRdp:AxHost {
   var host=tab.Controls.OfType<RdpHost>().FirstOrDefault();
   return host==null?null:host.Cliente;
  }
- internal void Monitorar(string host){
+ internal void Monitorar(string host,Action aoConectar){
   int ultimo=-1;var relogio=new Timer{Interval=1000};
   relogio.Tick+=delegate{
    try{
     int estado=(int)Cliente().Connected;
     if(estado==ultimo)return;
     RegistroLocal.Gravar("RDP",estado==0&&ultimo!=1?"Aviso":"Info",estado==1?"Conectado":estado==0?"Desconectado":"Conectando",host);
-    ultimo=estado;
+    ultimo=estado; if(estado==1)aoConectar();
    }catch(Exception e){relogio.Stop();RegistroLocal.Gravar("RDP","Erro","Falha de estado "+e.GetType().Name,host);}
   };
   Disposed+=delegate{relogio.Dispose();if(ultimo!=0)RegistroLocal.Gravar("RDP","Info","Aba encerrada",host);};
@@ -722,6 +722,7 @@ class Shell:RichTextBox {
 
  internal Action<string> FimSSH;
  internal volatile bool EmSalto;
+ internal Action AoConectar;
  internal bool Inativa, SessaoAberta;
  long saidaManualAte;
  internal bool InatividadeRemota(){
@@ -1615,7 +1616,10 @@ done".Replace("\r","");
  int aplicado=geometria,pendente=0;Ok(libssh2_channel_request_pty_ex(c,"xterm-256color",14,Z,0,aplicado>>16,aplicado&65535,0,0),"Terminal indisponível");
  if(p.X11){x11=new TelaX();x11.Iniciar(s,c);Log("\nX11 • encaminhamento autenticado solicitado.\n");}
  Ok(libssh2_channel_process_startup(c,"shell",5,Z,0),"Shell indisponível");
- libssh2_session_set_blocking(s,0);conectado=true;SessaoAberta=true;RegistroLocal.Gravar("SSH","Info","Conectado",p.Host);
+ libssh2_session_set_blocking(s,0);conectado=true;SessaoAberta=true;
+ if(AoConectar!=null&&!fim&&IsHandleCreated){
+  try{BeginInvoke((Action)delegate{if(!fim&&conectado&&!IsDisposed)AoConectar();});}catch(InvalidOperationException){}
+ }RegistroLocal.Gravar("SSH","Info","Conectado",p.Host);
  var ocioso=Stopwatch.StartNew();
  FileUI(()=>StartFile("list",".",null));
  var buf=new byte[8192];var chars=new char[8194];var dec=Encoding.UTF8.GetDecoder();byte[] pend=null;
@@ -2408,7 +2412,7 @@ internal sealed class CamadasSSH {
   return painel==null?null:painel.Controls["TerminalSSH"] as Shell;
  }
  internal Action<Shell,Perfil,Perfil,Panel> Teste {get;set;}
- internal Action<TabPage> FecharAba;
+ internal Action<TabPage> FecharAba, AoConectar;
  internal Action<TabPage,Perfil> PrepararRede;
  void PararPontes(Control pai){
   foreach(var ponte in pai.Controls.OfType<Shell>().Where(x=>x.Name!="TerminalSSH").ToArray())ponte.Dispose();
@@ -2458,6 +2462,7 @@ internal sealed class CamadasSSH {
   string id=p.Host+(p.Porta=="22"?"":":"+p.Porta);
   n.titulo=anterior==null?tab.Text:"SSH · "+id+" via "+anterior.perfil.Host;
   n.contexto=anterior==null?tab.Tag:new Perfil{Tipo="SSH",Nome=p.Nome,Host=p.Host,Usuario=p.Usuario,Porta=p.Porta,Via=p.Via,Temporaria=true};
+  n.terminal.AoConectar=()=>{if(AoConectar!=null&&pilha.LastOrDefault()==n&&!n.encerrou)AoConectar(tab);};
   n.terminal.Salto=dest=>{if(pilha.LastOrDefault()==n&&!n.encerrou)Entrar(dest);};
   n.terminal.FimSSH=erro=>{
    if(tab.IsDisposed||!pilha.Contains(n))return;
@@ -3033,7 +3038,7 @@ class Painel:Form{
  AtualizarHome();Estado();
  }
  void Estado(){
- var p=Contexto();status.Text="  "+(p==null?"Yumoba  •  v7.0.2":p.Tipo+"     "+p.Nome+"     "+p.Host+(String.IsNullOrEmpty(p.Porta)?"":"  ·  "+p.Porta)+(String.IsNullOrEmpty(p.Via)?"":"     via gateway SSH"))+"      |      "+Math.Max(0,abas.TabPages.Count-1+(fixada==null?0:1))+" abas abertas";
+ var p=Contexto();status.Text="  "+(p==null?"Yumoba  •  v7.0.3":p.Tipo+"     "+p.Nome+"     "+p.Host+(String.IsNullOrEmpty(p.Porta)?"":"  ·  "+p.Porta)+(String.IsNullOrEmpty(p.Via)?"":"     via gateway SSH"))+"      |      "+Math.Max(0,abas.TabPages.Count-1+(fixada==null?0:1))+" abas abertas";
  }
  void AtualizarHome(){
  if(atalhos==null)return;
@@ -3250,7 +3255,7 @@ class Painel:Form{
 
 
  void Ajuda(){
- YumobaMessage.Show(this,"Yumoba v7.0.2"+Environment.NewLine+Environment.NewLine+"SSH encerrado: R reconecta, Q fecha a aba ou volta ao servidor anterior, S salva a saída.\nCtrl+Shift+J    SSH via servidor atual na mesma aba\nCtrl+Shift+C / V    Copiar e colar em SSH\nRDP    Ctrl+C / V habilitado por padrão\nCtrl+N    Nova sessão\nCtrl+E    Editar sessão\nCtrl+W    Fechar aba fora do terminal\nCtrl+Shift+D    Dividir ou reunir SSH\nCtrl+Tab    Próxima aba\nCtrl+B    Ocultar ou mostrar sessões\nCtrl+F    Buscar sessões\nF11    Tela cheia da sessão ativa ou voltar\nCtrl+Alt+Pause    Alternar tela cheia nativa RDP\n\nSSH e RDP abrem em abas. O painel SFTP usa a conexão SSH. Perfis independentes de SFTP e túneis usam OpenSSH. Os perfis da v5 continuam separados.","Sobre o Yumoba");
+ YumobaMessage.Show(this,"Yumoba v7.0.3"+Environment.NewLine+Environment.NewLine+"SSH encerrado: R reconecta, Q fecha a aba ou volta ao servidor anterior, S salva a saída.\nCtrl+Shift+J    SSH via servidor atual na mesma aba\nCtrl+Shift+C / V    Copiar e colar em SSH\nRDP    Ctrl+C / V habilitado por padrão\nCtrl+N    Nova sessão\nCtrl+E    Editar sessão\nCtrl+W    Fechar aba fora do terminal\nCtrl+Shift+D    Dividir ou reunir SSH\nCtrl+Tab    Próxima aba\nCtrl+B    Ocultar ou mostrar sessões\nCtrl+F    Buscar sessões\nF11    Tela cheia da sessão ativa ou voltar\nCtrl+Alt+Pause    Alternar tela cheia nativa RDP\n\nSSH e RDP abrem em abas. O painel SFTP usa a conexão SSH. Perfis independentes de SFTP e túneis usam OpenSSH. Os perfis da v5 continuam separados.","Sobre o Yumoba");
  }
  ToolStripMenuItem Comando(ToolStripItemCollection itens,string nome,Action acao,Keys atalho=Keys.None){
  var item=new ToolStripMenuItem(Idioma.T(nome)){ForeColor=UI.Texto,BackColor=UI.Area,ShortcutKeys=atalho};
@@ -3577,6 +3582,11 @@ class Painel:Form{
    e.Graphics.DrawLines(pen,new[]{new Point(x-3*d,y-6),new Point(x+3*d,y),new Point(x-3*d,y+6)});
   }
  }
+ void OcultarAoConectar(TabPage tab){
+  if(tab.IsDisposed||!tab.Visible)return;
+  if(telaCheia)lateralOculta=true;
+  else divisao.Panel1Collapsed=true;
+ }
  void AlternarSessoes(){
   if(!telaCheia)divisao.Panel1Collapsed=!divisao.Panel1Collapsed;
  }
@@ -3623,7 +3633,7 @@ class Painel:Form{
  lateral.Controls.Add(arvore);lateral.Controls.Add(topo);lateral.Controls.Add(rodape);Trilho();
  }
  void Construir(){
- Text="Yumoba v7.0.2";Font=UI.Fonte(13);AutoScaleMode=AutoScaleMode.None;ForeColor=UI.Texto;BackColor=UI.Fundo;StartPosition=FormStartPosition.CenterScreen;FormBorderStyle=FormBorderStyle.None;
+ Text="Yumoba v7.0.3";Font=UI.Fonte(13);AutoScaleMode=AutoScaleMode.None;ForeColor=UI.Texto;BackColor=UI.Fundo;StartPosition=FormStartPosition.CenterScreen;FormBorderStyle=FormBorderStyle.None;
   MinimumSize=new Size(800,500);var work=Screen.FromPoint(Cursor.Position).WorkingArea;ClientSize=new Size(Math.Max(800,Math.Min(1230,work.Width-60)),Math.Max(500,Math.Min(765,work.Height-90)));
  imagens.ImageSize=new Size(15,15);imagens.ColorDepth=ColorDepth.Depth32Bit;
  foreach(var k in UI.tipos.Concat(new[]{"Pasta","Início","Nova"})){imagens.Images.Add(k,UI.Icone(k,15));imagens.Images.Add(k+"Aberta",UI.IconeAberta(k,15));}
@@ -3746,7 +3756,7 @@ class Painel:Form{
  if(p.Tipo=="Externo"){Process.Start(cmd);return;}
  if(p.Tipo=="RDP"){
  var tab=Nova(p);
- RegistroLocal.Gravar("RDP","Info","Conexão solicitada",p.Host);try{Rede(tab,p);var r=DesktopRdp.Anexar(tab);r.Preparar(p);r.Cliente().Connect();r.Monitorar(p.Host);}catch(Exception e){RegistroLocal.Gravar("RDP","Erro","Falha "+e.GetType().Name,p.Host);Fechar(tab);throw;}return;
+ RegistroLocal.Gravar("RDP","Info","Conexão solicitada",p.Host);try{Rede(tab,p);var r=DesktopRdp.Anexar(tab);r.Preparar(p);r.Cliente().Connect();r.Monitorar(p.Host,()=>OcultarAoConectar(tab));}catch(Exception e){RegistroLocal.Gravar("RDP","Erro","Falha "+e.GetType().Name,p.Host);Fechar(tab);throw;}return;
  }
  if(p.Tipo!="SSH"){Process.Start(cmd);return;}
  if(string.IsNullOrEmpty(p.Usuario))p.Usuario=Environment.UserName;
@@ -3755,7 +3765,7 @@ class Painel:Form{
    if(iguais.Count==1){p.Id=iguais[0].Id;if(String.IsNullOrEmpty(iguais[0].Arquivo))p.Segredo=iguais[0].Segredo;}
   }
   p.ConsultarSalto=BuscarSenhaSalto;p.PersistirSalto=SalvarSenhaSalto;
-  var t=Nova(p);try{Rede(t,p);new CamadasSSH(t,dir,debug,Estado){FecharAba=Fechar,PrepararRede=Rede}.Entrar(p);}
+  var t=Nova(p);try{Rede(t,p);new CamadasSSH(t,dir,debug,Estado){FecharAba=Fechar,AoConectar=OcultarAoConectar,PrepararRede=Rede}.Entrar(p);}
 catch{Fechar(t);throw;}
  }
  internal static Perfil SelecionarContexto(bool naLista,Perfil selecionado,Perfil ativo){
@@ -3809,7 +3819,7 @@ catch{Fechar(t);throw;}
 
  Application.EnableVisualStyles();
  using(var m=new System.Threading.Mutex(false,@"Local\YumobaV6")){
- bool livre=true;try{livre=m.WaitOne(0);}catch(System.Threading.AbandonedMutexException){}if(!livre){YumobaMessage.Show("Yumoba v7.0.2 já está aberto.");return;}
+ bool livre=true;try{livre=m.WaitOne(0);}catch(System.Threading.AbandonedMutexException){}if(!livre){YumobaMessage.Show("Yumoba v7.0.3 já está aberto.");return;}
  RegistroLocal.Iniciar(dir);
  Application.ThreadException+=delegate(object sender,System.Threading.ThreadExceptionEventArgs argsErro){RegistroLocal.Erro(argsErro.Exception);YumobaMessage.Show("Falha na interface. Confira a Central de logs antes de continuar.","Yumoba");};
  try{PrepararDev(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Yumoba","v5","perfis.xml"),db);Repositorio.Inicializar(db,()=>Repositorio.Pedir("Desbloquear Yumoba v7",false),true);
@@ -4466,7 +4476,7 @@ class Editor:YumobaWindow {
  var p=atual??new Perfil{Tipo=padrao};
  perfilOriginal=p.Tipo;
  preservada=!copia&&!String.IsNullOrEmpty(p.Segredo);
- Text=(atual==null?"Nova sessão":copia?"Duplicar sessão":"Editar sessão")+"   •   Yumoba v7.0.2";
+ Text=(atual==null?"Nova sessão":copia?"Duplicar sessão":"Editar sessão")+"   •   Yumoba v7.0.3";
  BackColor=UI.Fundo;ForeColor=UI.Texto;Font=UI.Fonte();AutoScaleMode=AutoScaleMode.None;
  StartPosition=FormStartPosition.CenterParent;ShowInTaskbar=false;MinimizeBox=false;MinimumSize=new Size(580,390);
  var wa=Screen.FromPoint(Cursor.Position).WorkingArea;

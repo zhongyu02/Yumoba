@@ -1,4 +1,5 @@
-﻿$ErrorActionPreference = 'Stop'
+﻿param([switch]$PacotesAnteriores)
+$ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
     $arquivos = @(git ls-files --cached)
@@ -11,6 +12,10 @@ try {
     $permitidos += @($assets | ForEach-Object { 'Assets/' + $_ })
     $versao=(Get-Content -LiteralPath VERSION -Raw).Trim()
     if ($versao -notmatch '^7\.\d+\.\d+$') {throw 'Versão inválida.'}
+    if ($PacotesAnteriores -and !(Test-Path "Instaladores/Yumoba-$versao-Windows-x64.zip")) {
+        $versao = (git show HEAD:VERSION).Trim()
+        if ($versao -notmatch '^7\.\d+\.\d+$') {throw 'Versão anterior inválida.'}
+    }
     $pacotes = @{}
     $nomes = @("Yumoba-Setup-$versao-x64.exe","Yumoba-$versao-Windows-x64.zip","Yumoba-$versao-macOS.zip","yumoba_$($versao)_all.deb")
     foreach ($linha in Get-Content -LiteralPath Instaladores/SHA256SUMS.txt) {
