@@ -5,8 +5,15 @@ using System.Drawing;
 using System.Linq;
 using System.Reflection;
 class AparenciaQA {
+ [System.Runtime.InteropServices.DllImport("user32.dll",EntryPoint="SendMessageW")]
+ static extern IntPtr LerIcone(IntPtr janela,int mensagem,IntPtr tipo,IntPtr parametro);
  static void Test(bool v,string msg){if(!v)throw new Exception(msg);}
  static void ConferirInicio(Painel painel,int id){
+  Test(painel.recursoBarra!=null&&painel.recursoBarra.EndsWith("Yumoba-"+id+".ico,0"),"Recurso da barra "+id+" "+painel.recursoBarra);foreach(int tipo in new[]{0,1}){
+   var atual=LerIcone(painel.Handle,0x7f,(IntPtr)tipo,IntPtr.Zero);
+   var campo=typeof(Painel).GetField(tipo==0?"iconePequeno":"iconeAtual",BindingFlags.NonPublic|BindingFlags.Instance);
+   Test(atual!=IntPtr.Zero&&atual==((Icon)campo.GetValue(painel)).Handle,"WM_GETICON "+tipo+" tema "+id);
+  }
   var painelLogo=(Panel)typeof(Painel).GetField("marca",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(painel);
   using(var imagem=new Bitmap(painelLogo.Width,painelLogo.Height))
   using(var esperado=Simbolos.Imagem(id,69)){
@@ -26,6 +33,21 @@ class AparenciaQA {
  string dir="QA-unused-"+Guid.NewGuid().ToString("N");
  using(var f=new Painel{Opacity=0,ShowInTaskbar=false}){
  f.Show();Application.DoEvents();
+ var atualizar=f.MainMenuStrip.Items["AtualizarYumoba"];
+ Test(atualizar!=null&&!atualizar.Available,"sem atualização");
+ var campoOferta=typeof(Painel).GetField("oferta",BindingFlags.NonPublic|BindingFlags.Instance);
+ var mostrar=typeof(Painel).GetMethod("MostrarVersao",BindingFlags.NonPublic|BindingFlags.Instance);
+ campoOferta.SetValue(f,new Painel.Oferta{versao=new Version("7.1.2")});
+ mostrar.Invoke(f,new object[]{"Atualizar 7.1.3","Baixar"});
+ Application.DoEvents();
+ Test(atualizar.Available&&atualizar.Image!=null&&atualizar.Enabled,"oferta");
+ using(var img=new Bitmap(f.MainMenuStrip.Width,f.MainMenuStrip.Height)){
+  f.MainMenuStrip.DrawToBitmap(img,f.MainMenuStrip.ClientRectangle);img.Save("BarraAtualizarQA.png");
+ }
+ campoOferta.SetValue(f,null);
+ mostrar.Invoke(f,new object[]{"Atualizar","Consultar"});
+ Test(!atualizar.Available,"ocultar");
+ Console.WriteLine("Botão condicional OK");
  var tab=(TabPage)typeof(Painel).GetMethod("Nova",BindingFlags.NonPublic|BindingFlags.Instance).Invoke(f,new object[]{new Perfil{Tipo="SSH",Nome="QA",Host="test.invalid",Porta="22"}});
  var shell=new Shell();tab.Controls.Add(shell);((TabControl)tab.Parent).SelectedTab=tab;Application.DoEvents();
  shell.Escrever("running\r\n\u001b[31mRED\u001b[0m");

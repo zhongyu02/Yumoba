@@ -4,7 +4,7 @@
 !/portable/
 !/.gitignore
 !/Yumoba-v6.cs
-!/Yumoba-v6.exe
+!/AtualizadorQA.cs
 !/Assets/
 !/Assets/Icon-*.png
 !/Assets/OpenSans-Regular.ttf
@@ -47,9 +47,9 @@
 !/portable/yumoba_ui.py
 !/Instaladores/
 !/Instaladores/SHA256SUMS.txt
-!/Instaladores/Yumoba-7.0.3-Windows-x64.zip
-!/Instaladores/Yumoba-7.0.3-macOS.zip
-!/Instaladores/yumoba_7.0.3_all.deb
+!/Instaladores/Yumoba-7.1.2-Windows-x64.zip
+!/Instaladores/Yumoba-7.1.2-macOS.zip
+!/Instaladores/yumoba_7.1.2_all.deb
 !/LogsQA.cs
 !/InatividadeQA.cs
 !/AparenciaQA.cs
@@ -62,4 +62,4 @@
 !/runtime-files.txt
 !/Instalador.cs
 !/build-instalador.ps1
-!/Instaladores/Yumoba-Setup-7.0.3-x64.exe
+!/Instaladores/Yumoba-Setup-7.1.2-x64.exe

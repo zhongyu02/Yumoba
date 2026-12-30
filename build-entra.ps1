@@ -27,7 +27,7 @@ try{
  $saida='Yumoba-v6.exe'
  $opts=@('/target:winexe','/win32icon:Assets\Yumoba.ico')
  if($Teste){
-  if($Teste -notin 'RdpClipboardQA','InatividadeQA','FluxoQA','TelaQA','AparenciaQA','LogsQA','SftpQA','SegurancaQA'){throw 'Teste desconhecido'}
+  if($Teste -notin 'AtualizadorQA','RdpClipboardQA','InatividadeQA','FluxoQA','TelaQA','AparenciaQA','LogsQA','SftpQA','SegurancaQA'){throw 'Teste desconhecido'}
   $saida="Check$Teste.exe";$opts=@('/target:exe',"/main:$Teste","$Teste.cs")
  }elseif($Preparar){$saida='Yumoba-v6.pendente.exe'}elseif(Get-Process Yumoba-v6 -ErrorAction SilentlyContinue | Where-Object Path -eq (Join-Path $PSScriptRoot $saida)){throw 'Yumoba em uso'}
  & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /platform:x64 /define:ENTRA /r:System.Security.dll /r:System.IO.Compression.dll /r:System.Web.Extensions.dll /r:System.Net.Http.dll "/out:$saida" @refs @opts Yumoba-v6.cs

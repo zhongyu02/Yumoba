@@ -7,14 +7,14 @@ A versão é uma prévia local. Os pacotes de teste não têm assinatura do forn
 1. Obtenha o arquivo do distribuidor autorizado. Compare o SHA-256 com o valor divulgado em um canal confiável. O hash de um arquivo recebido junto com o próprio arquivo não autentica o autor.
 2. Use uma conta individual e o bloqueio de tela do sistema. No Windows, habilite **Ferramentas → Senha mestra**. No Linux e macOS a senha mestra já é obrigatória. Não guarde senhas, tokens ou chaves em nomes, caminhos ou descrições.
 3. Confirme a impressão digital SSH por outro canal. Se ela mudar, interrompa o acesso e peça confirmação ao administrador. Confira o certificado RDP. O SFTP externo pode manter um registro de confiança diferente.
-4. Na versão 7.0.3, o RDP compartilha a área de transferência por padrão inclusive para perfis antigos. Desative antes de conectar a um destino não confiável. Revise colagens multilinha. Restrinja túneis no servidor. Se a política proibir coleta, desmarque o monitor no perfil SSH **antes de conectar**. Uma sessão já aberta precisa ser reconectada.
+4. Na versão 7.1.2, o RDP compartilha a área de transferência por padrão inclusive para perfis antigos. Desative antes de conectar a um destino não confiável. Revise colagens multilinha. Restrinja túneis no servidor. Se a política proibir coleta, desmarque o monitor no perfil SSH **antes de conectar**. Uma sessão já aberta precisa ser reconectada.
 5. Preserve o arquivo principal e a cópia anterior com o programa fechado. No Windows, a restauração depende da conta original e da senha mestra quando configurada. Uma cópia antiga pode exigir a senha anterior. No Mac e Linux, preserve profiles.ymp e profiles.bak. Não sincronize esses dados com repositórios públicos.
 
 ## Controles implementados e alcance
 
 | Controle | Comportamento na 5.13.1 | Limite |
 |---|---|---|
-| Atualizador Windows | Valida origem configurada, versão, digest SHA-256 e assinaturas Authenticode válidas com o mesmo certificado nos dois executáveis. Revalida o arquivo temporário antes da troca. | A atualização remota é recusada para clientes sem assinatura. Uma primeira instalação manual continua exigindo verificação independente. Duas cópias locais sem assinatura ainda permitem atualização manual de teste. |
+| Atualizador Windows | Consulta a API pública do GitHub, valida versão, tamanho e SHA-256 do instalador e verifica os bytes novamente antes de executar. | A confiança depende do repositório e da conexão HTTPS. A versão 7.1.2 não exige assinatura Authenticode. |
 | Importação Windows | Leitores de favoritos e modelos RDP usam o mesmo limite de 32 MiB, 16.384 caracteres por linha, 512 por campo verificado e até 5.000 itens aceitos. Rejeitam NUL e controles nos campos verificados. | O filtro não atesta que o destino é legítimo. Revise cada perfil. |
 | SSH | Chave alterada é bloqueada no cliente integrado. Os comandos externos do OpenSSH solicitam verificação de chave. Há opção de desligar métricas por perfil. | Os canais, algoritmos e destinos efetivos dependem também da política do servidor e do cliente instalado. |
 | Dados | No Windows o repositório usa DPAPI CurrentUser, com senha mestra adicional opcional. O portátil usa scrypt e AES-GCM. A base portátil é limitada a 32 MiB. A abertura rejeita links simbólicos da base e do arquivo de trava. | Dados desbloqueados podem existir na memória. A proteção não isola programas executados pela mesma conta. |
@@ -41,7 +41,7 @@ Get-AuthenticodeSignature -LiteralPath .\Yumoba-v6.exe |
   Format-List Status,SignerCertificate,TimeStamperCertificate
 ```
 
-Confira o editor e o estado Valid. O processo de build verifica o certificado escolhido. Configure carimbo de tempo confiável no serviço de assinatura antes da distribuição de longo prazo. O atualizador executa uma verificação de [Authenticode no PowerShell do sistema](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.security/get-authenticodesignature). Se a verificação falhar ou o certificado mudar, a troca remota é bloqueada. Para a primeira migração de uma cópia sem assinatura ou para renovação, valide o novo certificado por um canal independente e realize a distribuição manual administrada.
+Confira o editor e o estado Valid antes da distribuição. A assinatura é opcional no build. O atualizador 7.1.2 não confere o certificado do editor.
 
 Teste um par de versões assinadas com o mesmo certificado, um pacote sem assinatura e uma versão assinada por outro certificado. Confirme a preservação da versão anterior em cada recusa. A verificação local de rejeição não comprova o caminho de sucesso com certificados reais.
 
@@ -75,7 +75,7 @@ Só prossiga após o resultado Accepted. Se houver recusa, leia o relatório e c
 xcrun stapler staple Yumoba.app
 xcrun stapler validate Yumoba.app
 spctl --assess --type execute --verbose Yumoba.app
-ditto -c -k --keepParent Yumoba.app Yumoba-7.0.3-macOS.zip
+ditto -c -k --keepParent Yumoba.app Yumoba-7.1.2-macOS.zip
 ```
 
 Consulte o [guia de notarização da Apple](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution). Distribua somente o ZIP final.

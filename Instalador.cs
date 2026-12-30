@@ -9,9 +9,9 @@ using System.Linq;
 using Microsoft.Win32;
 using System.Runtime.InteropServices;
 using System.Diagnostics;
-[assembly:AssemblyVersion("7.0.3.0")]
+[assembly:AssemblyVersion("7.1.2.0")]
 class Instalador : Form {
- const string Nome="Yumoba", Versao="7.0.3", Marcador="yumoba.manifest";
+ const string Nome="Yumoba", Versao="7.1.2", Marcador="yumoba.manifest";
  static string Base=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
  static string Raiz=Path.Combine(Base,"Programs",Nome,"App");
  static string App {get{return Path.Combine(Raiz,"yumoba.exe");}}
@@ -166,7 +166,7 @@ class Instalador : Form {
    r.SetValue("DisplayIcon",Aspas(App)+",0");r.SetValue("InstallLocation",Raiz);
    r.SetValue("UninstallString",Aspas(Remover));r.SetValue("NoModify",1);r.SetValue("NoRepair",1);
   }
-  Integrar(op);
+  if(op!=null)Integrar(op);
  }
  CheckBox[] caixas=new CheckBox[4];
  Button acao;
@@ -188,22 +188,41 @@ class Instalador : Form {
    caixas[i]=new CheckBox{Text=titulos[i],Checked=ativo[i],Bounds=new Rectangle(30,165+i*38,510,34)};
    Controls.Add(caixas[i]);
   }
-  status=Texto("Para remover, use Aplicativos instalados no Windows. Seus perfis e a versão portátil serão preservados.",30,331,500,91,10);
+  var opcaoX=new CheckBox{Text="Instalar VcXsrv via WinGet (X11)",Bounds=new Rectangle(30,315,342,32)};
+  Controls.Add(opcaoX);
+  var linkX=new LinkLabel{Text="Site oficial ↗",Bounds=new Rectangle(383,320,151,26),LinkColor=Color.Turquoise};
+  linkX.LinkClicked+=delegate{try{Process.Start(new ProcessStartInfo("https://github.com/marchaesen/vcxsrv/releases/latest"){UseShellExecute=true});}catch(Exception ex){Erro(ex);}};
+  Controls.Add(linkX);
+  status=Texto("Para remover, use Aplicativos instalados no Windows. Seus perfis e a versão portátil serão preservados.",30,352,500,72,10);
   status.ForeColor=Color.LightSteelBlue;
   var sair=new Button{Text="Fechar",DialogResult=DialogResult.Cancel,Bounds=new Rectangle(234,428,126,40),FlatStyle=FlatStyle.Flat};
   Controls.Add(sair);CancelButton=sair;Shown+=delegate{acao.Focus();};
   acao=new Button{Text=instalado?"Atualizar":"Instalar",Bounds=new Rectangle(374,428,158,40),BackColor=Color.Turquoise,ForeColor=BackColor,FlatStyle=FlatStyle.Flat};
   Controls.Add(acao);AcceptButton=acao;
   bool feito=false;
-  acao.Click+=delegate{
+  acao.Click+=async delegate{
    try{
     if(feito){Process.Start(new ProcessStartInfo(App){WorkingDirectory=Raiz});Close();return;}
     acao.Enabled=false;UseWaitCursor=true;
     Instalar(caixas.Select(x=>x.Checked).ToArray());
-    foreach(var c in caixas)c.Enabled=false;
+    foreach(var c in caixas)c.Enabled=false;opcaoX.Enabled=false;
     feito=true;acao.Text="Abrir Yumoba";AcceptButton=sair;
     status.Text="Instalação concluída. Para fixar o Yumoba na barra de tarefas, abra o aplicativo e clique com o botão direito no ícone dele.";
-   }catch(Exception e){Erro(e);}finally{UseWaitCursor=false;acao.Enabled=true;}
+    if(opcaoX.Checked){
+     try{
+      var winget=Path.Combine(Base,"Microsoft","WindowsApps","winget.exe");
+      if(!File.Exists(winget))throw new FileNotFoundException();
+      using(var processo=Process.Start(new ProcessStartInfo(winget,"install --exact --id marha.VcXsrv --source winget --interactive"){UseShellExecute=false})){
+       status.Text="Yumoba instalado. Conclua a instalação opcional do VcXsrv na janela do WinGet.";
+       acao.Enabled=false;
+       await System.Threading.Tasks.Task.Run(()=>processo.WaitForExit());
+       if(IsDisposed)return;
+       if(processo.ExitCode!=0)throw new IOException();
+       status.Text="Yumoba e VcXsrv instalados. Em Ferramentas, abra a Central X11 e teste a escuta local.";
+      }
+     }catch(Exception){if(!IsDisposed)status.Text="Yumoba instalado. O WinGet não concluiu a instalação do VcXsrv. Use o site oficial para obtê-lo.";}
+    }
+   }catch(Exception e){Erro(e);}finally{if(!IsDisposed){UseWaitCursor=false;acao.Enabled=true;}}
   };
  }
  Label Texto(string s,int x,int y,int w,int h,int tam){
@@ -212,6 +231,28 @@ class Instalador : Form {
  }
 #endif
  static void Erro(Exception e){MessageBox.Show("Feche o Yumoba antes de tentar novamente.\n\n"+e.Message,Nome,MessageBoxButtons.OK,MessageBoxIcon.Error);}
+#if !REMOVE
+ static void AtualizarInstalado(){
+  if(!File.Exists(Lista)||!File.Exists(App)||!Igual(Ler(Reg,"InstallLocation"),Raiz))
+   throw new IOException("Instalação não encontrada. Use o instalador completo.");
+  var anterior=new Version(FileVersionInfo.GetVersionInfo(App).FileVersion);
+  if(anterior>=new Version(Versao+".0"))return;
+  Instalar(null);
+ }
+ static void AguardarSaida(string pid){
+  int id;
+  if(!int.TryParse(pid,out id)||id<=0||id==Process.GetCurrentProcess().Id)throw new ArgumentException();
+  Process cliente;
+  try{cliente=Process.GetProcessById(id);}catch(ArgumentException){return;}
+  using(cliente){
+   if(cliente.HasExited)return;
+   try{if(!Igual(cliente.MainModule.FileName,App))throw new InvalidOperationException("Origem inválida.");}
+   catch(InvalidOperationException){if(cliente.HasExited)return;throw;}
+   if(!cliente.WaitForExit(60000))throw new IOException("O aplicativo ainda está aberto.");
+  }
+ }
+#endif
+
  [STAThread] static void Main(){
   Application.EnableVisualStyles();
   try{
@@ -233,6 +274,10 @@ class Instalador : Form {
     }
     if(!bloqueado||File.ReadAllText(App)!="versão anterior")throw new Exception("rollback");
     Console.WriteLine("Recuperação após arquivo bloqueado OK");
+    Instalar(null);
+    if(!links.All(File.Exists)||Ler(Run,Nome)!=Aspas(App)||!Ler(Env,"Path").EndsWith(Raiz)||!File.ReadAllBytes(App).SequenceEqual(original))throw new Exception("preferências");
+    AtualizarInstalado();
+    Console.WriteLine("Atualização sem alterar preferências OK");
     Instalar(new[]{true,false,true,false});
     if(!File.ReadAllBytes(App).SequenceEqual(original))throw new Exception("binário");
     using(var janela=new Instalador()){
@@ -254,7 +299,11 @@ class Instalador : Form {
 #else
    using(var mutex=new System.Threading.Mutex(false,@"Local\YumobaSetup")){
     if(!mutex.WaitOne(0))return;
-    try{Application.Run(new Instalador());}finally{mutex.ReleaseMutex();}
+    try{
+     var args=Environment.GetCommandLineArgs();
+     if(args.Length==2&&args[1]=="--atualizar")AtualizarInstalado();else if(args.Length==3&&args[1]=="--atualizar"){AguardarSaida(args[2]);AtualizarInstalado();}
+     else Application.Run(new Instalador());
+    }finally{mutex.ReleaseMutex();}
    }
 #endif
   }catch(Exception e){
